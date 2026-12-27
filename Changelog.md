@@ -29,7 +29,9 @@ La version 2.10 remplace la version publique 2.9.9 ([notes de la 2.9.9](Document
     - `Clean-ADComputerACL.ps1` : le groupe `Administrators` n'était jamais reconnu comme propriétaire légitime ;
     - `file.psm1` : l'option `IgnoreDcIsSchemaOwner` de la tâche LAPS était sans effet, à cause d'une faute de frappe ;
     - `Fix-LocalAdminGroups.ps1` : le code de sortie valait toujours au moins 4, même sans erreur ;
-    - tâche **008** (GPO `HAD-DC-Allow-Computer-Account-ReUse`) : elle devient la tâche **081** dans `TasksSequence_HardenAD.xml` et dans les exemples `T12 - TL` et `T1&T2 - T1L&T2L`, juste après la création des groupes (tâche **080**). Elle passait avant, et la GPO gardait alors les identifiants des trois groupes `Operators` d'un autre domaine. Une GPO déjà importée n'est pas réimportée : sur un domaine existant, supprimez-la avant de relancer les tâches **081** et **110**. ;
+    - tâche **008** (GPO `HAD-DC-Allow-Computer-Account-ReUse`) : elle devient la tâche **081** dans `TasksSequence_HardenAD.xml` et dans les exemples `T12 - TL` et `T1&T2 - T1L&T2L`, juste après la création des groupes (tâche **080**). Elle passait avant, et la GPO gardait alors les identifiants des trois groupes `Operators` d'un autre domaine. Une GPO déjà importée n'est pas réimportée : sur un domaine existant, supprimez-la avant de relancer les tâches **081** et **110** ;
+    - GPO `HAD-LocalRDU-PawT0` et `HAD-LocalRDU-PawT12L` : les groupes `L-S-T0_MgmtServersT0_Logon` et `L-S-T0_MgmtServersT12L_Logon` manquaient dans `translation.xml`, et la GPO gardait le nom et le SID d'un autre domaine ;
+    - GPO `HAD-LocalRDU-T1L` : `%t1l-localRDU-servers%` désignait `L-S-T1L_LocalAdmins_Servers` au lieu de `L-S-T1L_LocalRDU_Servers`, ce qui donnait le Bureau à distance aux administrateurs locaux T1L. Comme ci-dessus, ces trois GPO sont à supprimer avant de relancer la tâche **110** sur un domaine où elles existent déjà ;
     - `HardenAD.ps1` : `-EnableTask` et `-DisableTask` refusaient plusieurs tâches, dont celles des silos et de Windows LAPS.
 
 ### 🔁 Autres changements depuis la 2.9.9
