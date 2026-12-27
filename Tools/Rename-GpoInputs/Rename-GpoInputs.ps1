@@ -9,7 +9,7 @@ Param(
 )
 
 $xmlConfig = [xml](Get-content ../../Configs/TasksSequence_HardenAD.xml -Encoding utf8)
-$dirConfig = Get-ChildItem ../../INputs/GroupPolicies -Directory -Filter "HAD-*"
+$dirConfig = Get-ChildItem ../../Inputs/GroupPolicies -Directory -Filter "HAD-*"
 
 if ($GpoOldName.count -eq $GpoNewName.Count)
 {

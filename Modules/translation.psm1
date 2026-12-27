@@ -13,8 +13,8 @@ function Get-GroupNameFromSID {
     )
 
     try {
-        $group = New-Object System.Security.Principal.SecurityIdentifier($GroupSID)
-        $groupName = $group.Translate([System.Security.Principal.NTAccount]).Value
+        $groupName = Get-HADAccountName -Sid $GroupSID
+        if (-not $groupName) { throw "Unknown SID: $GroupSID" }
 
         if ($groupName -like "*\*") {
             $groupName = $groupName -replace ".*\\", ""

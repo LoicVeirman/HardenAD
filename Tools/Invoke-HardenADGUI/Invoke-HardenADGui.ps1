@@ -1,3 +1,9 @@
+# The window needs WPF, that .NET only has on Windows.
+if ($IsLinux) {
+    Write-Host "This window only exists on Windows. On Linux, choose the tasks with ./HardenAD.ps1 -EnableTask and -DisableTask, or in Configs/TasksSequence_HardenAD.xml." -ForegroundColor Yellow
+    return
+}
+
 <#
     FUNCTION: FORMAT-XML
     This function out an XML with a TAB indentation - requiered when you modify an XML.

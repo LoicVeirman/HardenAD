@@ -1,0 +1,16 @@
+# Schema extension of Windows LAPS for Samba AD (read by Modules/hmadCompat.psm1).
+# To be run by hand on the schema master, as root, once %ConfigurationDN% is replaced:
+#   ldbmodify -H /var/lib/samba/private/sam.ldb --option="dsdb:schema update allowed=true" windows-laps-2.ldif
+# Sources: https://learn.microsoft.com/windows-server/identity/laps/laps-technical-reference
+#          https://samba.tranquil.it/doc/en/samba_advanced_methods-samba_configure_laps.html
+
+dn: CN=Computer,CN=Schema,%ConfigurationDN%
+changetype: modify
+add: mayContain
+mayContain: msLAPS-PasswordExpirationTime
+mayContain: msLAPS-Password
+mayContain: msLAPS-EncryptedPassword
+mayContain: msLAPS-EncryptedPasswordHistory
+mayContain: msLAPS-EncryptedDSRMPassword
+mayContain: msLAPS-EncryptedDSRMPasswordHistory
+mayContain: msLAPS-CurrentPasswordVersion

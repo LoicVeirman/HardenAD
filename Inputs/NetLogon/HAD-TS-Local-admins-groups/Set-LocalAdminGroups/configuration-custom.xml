@@ -11,6 +11,15 @@
             This section will configure the deployment of Local Admin Groups and Remote Desktop Users Groups.
             The differents modes are: LOCALADMIN, RDU, BOTH
 
+            FlushOnTierChange (Yes|No) rules what happens to the members of a group that has to be moved:
+            > No  : the group is moved and keeps its members, whatever the destination.
+            > Yes : the group is moved, and its members are removed when the move crosses a tier boundary.
+                    A move that stays inside the same tier - a subpath being added, an OU being renamed -
+                    never removes any member. A tier is identified by the <path> of a <targets> section:
+                    two targets sharing the same path belong to the same tier.
+            The switch is set per group family: a LocalAdmins group grants local administration rights,
+            a LocalRDU group grants a remote desktop access, and both can be ruled independently.
+
             Each settings in "config" node is dynamic and comes from the TaskSequence file.
         -->
     <config>
@@ -18,8 +27,8 @@
         <mode>LOCALADMIN</mode>
 
         <settings>
-            <LOCALADMIN OU="LocalAdmins" GroupName="LocalAdmins_"/>
-            <RDU OU="LocalRDU" GroupName="LocalRDU_"/>
+            <LOCALADMIN OU="LocalAdmins" GroupName="LocalAdmins_" FlushOnTierChange="Yes"/>
+            <RDU OU="LocalRDU" GroupName="LocalRDU_" FlushOnTierChange="Yes"/>
         </settings>
         <PrefixDomLoc>L-S_</PrefixDomLoc>
         <operatingSystems>
@@ -28,8 +37,8 @@
                 Formula: (OSmajorVersion -ge Major.version -and OSminorVersion -ge Minor.version)
             -->
             <supported>
-                <server MajorVersion="10"  MinorVersion="0"/>
-                <client MajorVersion="10" MinorVersion="0"/>
+                <server MajorVersion="10" MinorVersion="0" Build="0" />
+                <client MajorVersion="10" MinorVersion="0" Build="0" />
             </supported>
         </operatingSystems>
     
@@ -47,6 +56,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT0,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </target>
@@ -116,6 +126,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT0,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </pawtier0>
@@ -127,6 +138,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT1,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </pawprod>
@@ -138,6 +150,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT0,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </tier0server>
@@ -149,6 +162,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT0,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </tier0client>
@@ -160,6 +174,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT1,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </tier1>
@@ -171,6 +186,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT2,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </tier2>
@@ -182,6 +198,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT1L,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </tier1leg>
@@ -193,6 +210,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT2L,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </tier2leg>
@@ -204,6 +222,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT0,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </provisioningtier0>
@@ -215,6 +234,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT1,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </provisioningtier1>
@@ -226,6 +246,7 @@
                         
             <description>Members of this group will be members of the builtin\administrator group of %ComputerName%</description>
             <path>OU=GroupsT2,OU=_Administration,DC=HARDEN,DC=AD</path>
+            <subpath></subpath>
             <category>Security</category>
             <scope>DomainLocal</scope>
         </provisioningtier2>

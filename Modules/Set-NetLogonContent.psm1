@@ -46,36 +46,47 @@ Function Set-NetLogonContent
         }
 
         ## Copying files / folders
-        foreach ($item in (Get-ChildItem .\Inputs\NetLogon)) 
+        ## Whatever is copied here is replicated to every DC and executed on the workstations: the count is
+        ## the only trace of how much was actually published.
+        $ItemCopied = 0
+        foreach ($item in (Get-ChildItem .\Inputs\NetLogon))
         {
             Copy-Item -LiteralPath $item.FullName -Destination "$($NetLogonPath)\HardenAD" -Recurse -ErrorAction Stop -Force
+            $ItemCopied++
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---+ Item $item copied to $netLogonPath"
         }
+        ## The scripts of the scheduled tasks need the compatibility module too.
+        Copy-Item -LiteralPath .\Modules\hmadCompat.psm1 -Destination "$($NetLogonPath)\HardenAD" -ErrorAction Stop -Force
+        Publish-HADShare
 
-        ## Exit 
+        ## Exit
         $result = 0
-        $resMess = "Success"
+        $resMess = "$ItemCopied item(s) published to $NetLogonPath\HardenAD"
     }
     Catch {
         $result = 2
-        $resMess = $_.ToString()
+        $ErrLine = $_.InvocationInfo.ScriptLineNumber
+        $ErrText = $_.InvocationInfo.Line
+        if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+        $resMess = "ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! $resMess"
     }
 
     # Exit log to file
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> function return RESULT: $Result"
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> function return RESULT: $ResMess"
-    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "=== | INIT  ROTATIVE  LOG "
+    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| INIT  ROTATIVE  LOG "
     if (Test-Path .\Logs\Debug\$DbgFile) 
     {
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
-        $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-        $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+        $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8 
+        $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
     }
-    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "=== | STOP  ROTATIVE  LOG "
+    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| STOP  ROTATIVE  LOG "
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     # return
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })

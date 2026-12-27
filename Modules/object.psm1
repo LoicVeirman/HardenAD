@@ -67,9 +67,13 @@ Function New-AdministrationAccounts {
         $xmlLoaded = $true
     }
     Catch {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! FAILED loading xml skeleton file "
+        $ErrLine = $_.InvocationInfo.ScriptLineNumber
+        $ErrText = $_.InvocationInfo.Line
+        if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! FAILED loading xml skeleton file "
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         $xmlLoaded = $false
-    }    
+    }
 
     ## If xml loaded, begining check and create...
     if ($xmlLoaded) 
@@ -87,12 +91,16 @@ Function New-AdministrationAccounts {
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> is windows 2008/R2.......: True"
         
             Try { 
-                Import-Module ActiveDirectory
+                Import-Module HMAD
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
             } 
             Catch {
                 $noError = $false
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! ERROR! OS is 2008/R2, but the script could not add AD module." 
+                $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                $ErrText = $_.InvocationInfo.Line
+                if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> variable noError.........: $noError"
             }
         }
@@ -133,6 +141,7 @@ Function New-AdministrationAccounts {
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> database path=$pathdb"
                 $GrpName  = (Get-ADGroup -filter { Sid -eq "S-1-5-32-545" }).sAMAccountname
                 $AceUser  = "BUILTIN\" + $GrpName
+                if ($IsWindows) {
                 Try {
                     $acl = Get-Acl $path
                     $ArgumentsList = $AceUser, , "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow"
@@ -142,7 +151,11 @@ Function New-AdministrationAccounts {
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> $AceUser now has FULLCONTROL permission on $path"
                 }
                 Catch {
-                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! ERROR! $AceUser : FULLCONTROL permission on $path failed to be applied!"
+                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                    $ErrText = $_.InvocationInfo.Line
+                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! $AceUser : FULLCONTROL permission on $path failed to be applied!"
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                 }
                 Try {
                     $acl = Get-Acl $pathdb
@@ -151,26 +164,34 @@ Function New-AdministrationAccounts {
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> $AceUser now has FULLCONTROL permission on $pathdb"
                 }
                 Catch {
-                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! ERROR! $AceUser : FULLCONTROL permission on $pathdb failed to be applied!"
+                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                    $ErrText = $_.InvocationInfo.Line
+                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! $AceUser : FULLCONTROL permission on $pathdb failed to be applied!"
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
+                }
                 }
 
                 #-Loading Keepass Binaries
                 $KpsFlag = $true
                 Try {
-                    [Reflection.Assembly]::LoadFile("$path\KeePass.exe") | Out-Null
-                    [Reflection.Assembly]::LoadFile("$path\KeePass.XmlSerializers.dll") | Out-Null
+                    Import-HADKeePass -Path $path
                     $IoConnectionInfo = New-Object KeePassLib.Serialization.IOConnectionInfo
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> keepass binaries loaded"
                 }
                 Catch {
                     $KpsFlag = $false
-                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! keepass binaries not found!"
+                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                    $ErrText = $_.InvocationInfo.Line
+                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! keepass binaries not found!"
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                 }
                 if ($KpsFlag)
                 {
                     #-Opening database
                     Try {
-                        $IoConnectionInfo.Path = $pathdb + "\HardenAD.kdbx"
+                        $IoConnectionInfo.Path = (Convert-Path ($pathdb + "\HardenAD.kdbx"))
                         $Key = New-Object KeePassLib.Keys.CompositeKey
                         $Key.AddUserKey((New-Object KeePassLib.Keys.KcpPassword($KeepassPwd)))
                         $KDBX = New-Object KeePassLib.PwDatabase
@@ -179,16 +200,19 @@ Function New-AdministrationAccounts {
                     }
                     Catch {
                         $KpsFlag = $false
-                        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! keepass database not found!"
+                        $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                        $ErrText = $_.InvocationInfo.Line
+                        if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! keepass database not found!"
+                        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     }
                 }
                 foreach ($account in $xmlData) 
                 {
                     #-Create a LDAP search filter
-                    $Searcher = New-Object System.DirectoryServices.DirectorySearcher($DomainRootDN)
-                    $Searcher.Filter = "(&(ObjectClass=User)(sAMAccountName=" + $account.sAMAccountName + "))"
+                    $Searcher = Get-ADObject -LDAPFilter ("(&(ObjectClass=User)(sAMAccountName=" + ($account.sAMAccountName -replace '[\\*()]', { '\{0:x2}' -f [int][char]$_.Value }) + "))")
 
-                    if ($Searcher.FindAll() -ne $null) 
+                    if ($Searcher -ne $null) 
                     {
                         ## Account is Present
                         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> === " + $account.DisplayName + " already exists"
@@ -203,13 +227,13 @@ Function New-AdministrationAccounts {
 
                             if ($samAccountName.Length -gt 20) {
                                 $errorMessage = "Validation Error: sAMAccountName '$samAccountName' exceeds the maximum length of 20 characters for user '$($account.DisplayName)'."
-                                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> !!! $errorMessage"
+                                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! $errorMessage"
                                 throw $errorMessage
                             }
 
                             if ($samAccountName -match $invalidCharsRegex) {
                                 $errorMessage = "Validation Error: sAMAccountName '$samAccountName' contains invalid characters for user '$($account.DisplayName)'. Forbidden characters are: / \ [ ] : ; | = , + * ? < >"
-                                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> !!! $errorMessage"
+                                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! $errorMessage"
                                 throw $errorMessage
                             }
 
@@ -217,8 +241,7 @@ Function New-AdministrationAccounts {
 
                             #-Generate a random password
                             $NewPwd = $null
-                            Add-Type -AssemblyName 'System.Web' -ErrorAction SilentlyContinue
-                            $NewPwd   = [System.Web.Security.Membership]::GeneratePassword($pwdLength, $pwdNANC)
+                            $NewPwd   = New-HADPassword -Length $pwdLength -NonAlphanumeric $pwdNANC
                             $SecPwd   = ConvertTo-SecureString -AsPlainText $NewPwd -Force
                             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> +++ Password generated"
 
@@ -256,7 +279,11 @@ Function New-AdministrationAccounts {
                                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "--->     password stored in keepass database successfully."
                                 }
                                 Catch {
-                                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!!     ERROR: password could not be stored in the keepass database!"
+                                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                                    $ErrText = $_.InvocationInfo.Line
+                                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---!     ERROR: password could not be stored in the keepass database!"
+                                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                                     ($NewPwd + "`t" + $account.DisplayName) | Out-File .\Outputs\AccountsPassword.txt -Append
                                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "--->     password stored in text file as fallback solution."
                                 }
@@ -269,8 +296,12 @@ Function New-AdministrationAccounts {
                         Catch {
                             # Failed at creating!
                             $ErrIdx++
+                            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                            $ErrText = $_.InvocationInfo.Line
+                            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
                             $errorMessage = $_.Exception.Message
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> !!! ERROR creating user '$($account.DisplayName)': $errorMessage"
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR creating user '$($account.DisplayName)': $errorMessage"
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                         }
                     }
                 }
@@ -297,7 +328,7 @@ Function New-AdministrationAccounts {
             }
             else {
      
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! Warning: xmlData is empty!"
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Warning: xmlData is empty!"
                 $result = 1
                 $ResMess = "No Data to deal with"
             }
@@ -305,7 +336,7 @@ Function New-AdministrationAccounts {
         }
         else {
 
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! Error: could not proceed!"
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Error: could not proceed!"
             $result = 2
             $ResMess = "prerequesite failure"
         }   
@@ -319,8 +350,8 @@ Function New-AdministrationAccounts {
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
         if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*")) 
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8 
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
 
     }
@@ -328,7 +359,7 @@ Function New-AdministrationAccounts {
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
@@ -391,9 +422,13 @@ Function New-AdministrationGroups {
         $xmlLoaded = $true
     }
     Catch {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! FAILED loading xml skeleton file "
+        $ErrLine = $_.InvocationInfo.ScriptLineNumber
+        $ErrText = $_.InvocationInfo.Line
+        if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! FAILED loading xml skeleton file "
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         $xmlLoaded = $false
-    }    
+    }
 
     ## If xml loaded, begining check and create...
     if ($xmlLoaded) {
@@ -409,12 +444,16 @@ Function New-AdministrationGroups {
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> is windows 2008/R2.......: True"
         
             Try { 
-                Import-Module ActiveDirectory
+                Import-Module HMAD
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
             } 
             Catch {
                 $noError = $false
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! ERROR! OS is 2008/R2, but the script could not add AD module." 
+                $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                $ErrText = $_.InvocationInfo.Line
+                if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> variable noError.........: $noError"
             }
         }
@@ -460,11 +499,10 @@ Function New-AdministrationGroups {
                         }
                     }
                     #-Create a LDAP search filter
-                    $Searcher = New-Object System.DirectoryServices.DirectorySearcher($DomainRootDN)
-                    $Searcher.Filter = "(&(ObjectClass=Group)(sAMAccountName=" + $account.Name + "))"
+                    $Searcher = Get-ADObject -LDAPFilter ("(&(ObjectClass=Group)(sAMAccountName=" + ($account.Name -replace '[\\*()]', { '\{0:x2}' -f [int][char]$_.Value }) + "))")
 
                     #.Check if the object already exists
-                    if ($Searcher.FindAll() -ne $null) 
+                    if ($Searcher -ne $null) 
                     {
                         ## Account is Present
                         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> .........................: === " + $account.Name + " already exists"
@@ -482,7 +520,11 @@ Function New-AdministrationGroups {
                         Catch {
                             # Failed at creating!
                             $ErrIdx++
+                            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                            $ErrText = $_.InvocationInfo.Line
+                            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
                             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> .........................: !!! group could not be created! (" + $account.Name + ")"
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                             $AddUser = $false
                         }
                     }
@@ -514,7 +556,11 @@ Function New-AdministrationGroups {
                             }
                         }
                         Catch {
+                            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                            $ErrText = $_.InvocationInfo.Line
+                            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
                             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> .........................: !!! Failed to add new members!"
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                             $ErrIdx++
                         }
                     }
@@ -544,14 +590,14 @@ Function New-AdministrationGroups {
             }
             else {
      
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! Warning: xmlData is empty!"
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Warning: xmlData is empty!"
                 $result = 1
                 $ResMess = "No Data to deal with"
             }
         }
         else {
 
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! Error: could not proceed!"
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Error: could not proceed!"
             $result = 2
             $ResMess = "prerequesite failure"
         }   
@@ -565,8 +611,8 @@ Function New-AdministrationGroups {
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
         if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*")) 
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8 
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
 
     }
@@ -574,7 +620,7 @@ Function New-AdministrationGroups {
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
@@ -632,7 +678,11 @@ Function Reset-GroupMembership {
     }
     Catch {
         $xmlLoaded = $false
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! Error: XML Skeleton could not be loaded (TasksSequence_HardenAD.xml)"
+        $ErrLine = $_.InvocationInfo.ScriptLineNumber
+        $ErrText = $_.InvocationInfo.Line
+        if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Error: XML Skeleton could not be loaded (TasksSequence_HardenAD.xml)"
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
     }
 
     ## If xml loaded, begining check and create...
@@ -645,12 +695,16 @@ Function Reset-GroupMembership {
         if ((Get-WMIObject win32_operatingsystem).name -like "*2008*") 
         {
             Try { 
-                Import-Module ActiveDirectory
+                Import-Module HMAD
             } 
             Catch {
                 $noError = $false
                 $Result = 2
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! Error: could not load the ActiveDirectory module on a 2k8 system"
+                $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                $ErrText = $_.InvocationInfo.Line
+                if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Error: could not load the ActiveDirectory module on a 2k8 system"
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
             }
         } 
         
@@ -668,9 +722,16 @@ Function Reset-GroupMembership {
 
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> New parameter: DomainSID=$DomainSID"
 
+            ## Counters feeding the returned message: this task removes members from protected groups, and the
+            ## csv of a single deployment run is the only place where that count is ever read.
+            $GrpChecked = 0
+            $MbrRemoved = 0
+            $MbrAdded   = 0
+
             ## Reset loop
-            foreach ($group in $xmlGroups.group) 
+            foreach ($group in $xmlGroups.group)
             {
+                $GrpChecked++
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> WORKING ON: $($group.target)"
                 #.Group identity
                 $GroupID = $group.target -replace '%domainSid%', $DomainSID
@@ -725,11 +786,15 @@ Function Reset-GroupMembership {
 
                 ## Get the Group Object
                 Try {
-                    $groupTarget = Get-ADGroup $GroupID -ErrorAction SilentlyContinue
+                    $groupTarget = Get-ADGroup $GroupID -ErrorAction Stop
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- --> Retrieved group members from $($groupTarget) and analyzing them..."
                     $isOK = $true
                 } Catch {
-                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- !!! ERROR: $groupID could not be found in the domain!"
+                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                    $ErrText = $_.InvocationInfo.Line
+                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR: $groupID could not be found in the domain!"
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     $Result = 1
                     $isOK = $false
                 }
@@ -749,9 +814,14 @@ Function Reset-GroupMembership {
                             # Action allow to remove an unwanted member
                             Try {
                                 Remove-ADGroupMember -Identity $groupID -Members $badID.InputObject -Confirm:$false
+                                $MbrRemoved++
                                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- <<< REMOVED: $($badID.InputObject)"
                             } Catch {
-                                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- !!! ERROR..: $($badID.InputObject) could not be removed from group!"
+                                $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                                $ErrText = $_.InvocationInfo.Line
+                                if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR..: $($badID.InputObject) could not be removed from group!"
+                                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                                 $Result = 1
                             }
                         }
@@ -761,9 +831,14 @@ Function Reset-GroupMembership {
                             # Well, dude, get in :)
                             Try {
                                 Add-ADGroupMember -Identity $groupID -Members $badID.InputObject -Confirm:$false
+                                $MbrAdded++
                                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- >>> ADDED..: $($badID.InputObject)"
                             } Catch {
-                                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- !!! ERROR..: $($badID.InputObject) could not be added to group!"
+                                $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                                $ErrText = $_.InvocationInfo.Line
+                                if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR..: $($badID.InputObject) could not be added to group!"
+                                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                                 $Result = 1
                             }
                         }
@@ -777,6 +852,8 @@ Function Reset-GroupMembership {
                     }
                 }
             }
+            $ResMess = "$GrpChecked protected group(s) checked, $MbrRemoved member(s) removed, $MbrAdded added"
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Decision Metrics: $GrpChecked group(s) / $MbrRemoved removed / $MbrAdded added"
         }
     }
 
@@ -788,8 +865,8 @@ Function Reset-GroupMembership {
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
         if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*")) 
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8 
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
 
     }
@@ -797,7 +874,7 @@ Function Reset-GroupMembership {
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
@@ -836,12 +913,14 @@ function Add-SourceToDestGrps {
     $xmlSkeleton    = [xml](Get-Content ".\Configs\TasksSequence_HardenAD.xml" -Encoding utf8)
     
     #.Retrieving dynamic data...
-    [string]$OUadmin = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-Adm%" }).translateTo
-    [string]$OUtier0 = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-Adm-Groups-T0%" }).translateTo
-    [string]$OUtier1 = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-Adm-Groups-T1%" }).translateTo
-    [string]$OUtier2 = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-Adm-Groups-T2%" }).translateTo
-    [string]$OUt1Leg = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-Adm-Groups-T1L%"}).translateTo
-    [string]$OUt2Leg = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-Adm-Groups-T2L%"}).translateTo
+    [string]$OUadmin  = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-Adm%" }).translateTo
+    
+    [string]$OUGroups = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-ADM-Groups%" }).translateTo
+    [string]$OUtier0  = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-ADM-Tier0%" }).translateTo
+    [string]$OUtier1  = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-ADM-Tier1%" }).translateTo
+    [string]$OUtier2  = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-ADM-Tier2%" }).translateTo
+    [string]$OUt1Leg  = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-ADM-Tier1L%"}).translateTo
+    [string]$OUt2Leg  = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%OU-ADM-Tier2L%"}).translateTo
     [string]$GrpGlob = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%prefix-global%" }).translateTo
     [string]$GrpDloc = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%prefix-DomLoc%" }).translateTo
     [string]$T0      = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%isT0%"    }).translateTo
@@ -850,7 +929,6 @@ function Add-SourceToDestGrps {
     [string]$T1L     = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%isT1Leg%" }).translateTo
     [string]$T2L     = ($xmlSkeleton.Settings.Translation.wellKnownID | Where-Object { $_.translateFrom -eq "%isT2Leg%" }).translateTo
 
-    #.Getting domain details
     $Src_Domain  = Get-ADDomain -Server $SrcDomDns
     $Dest_Domain = Get-ADDomain -Server $DestDomDns
 
@@ -859,11 +937,10 @@ function Add-SourceToDestGrps {
     $Dest_AdministrationOU = Get-ADOrganizationalUnit -Filter { Name -eq $OUAdmin } -Server $Dest_Domain.DNSRoot
 
     #.Creating array for matching purpose
-    $arrTier = @($t0,$T1,$T2,$T1L,$T2L)
-    $arrOUph = @($OUtier0,$OUtier1,$OUtier2,$OUt1Leg,$OUt2Leg)
+    $arrTier   = @($T0, $T1, $T2, $T1L, $T2L)
+    $arrTierOU = @($OUtier0, $OUtier1, $OUtier2, $OUt1Leg, $OUt2Leg)
 
     #.Looping accross tiers
-    #foreach ($Tier in @($T0, $T1, $T2, $T1L, $T2L)) 
     for ($i = 0 ; $i -lt $arrTier.count ; $i++)
     {
         #.Flushing groups data
@@ -873,43 +950,49 @@ function Add-SourceToDestGrps {
         #.Building Lookup structure
         $LookupLSTX    = "$GrpDloc$($arrTier[$i])"
         $LookupGS      = "$GrpGlob$($arrTier[$i])*"
-        $LookupGroupOU = $arrOUph[$i]
+        $LookupGroupOU = $OUGroups
+        $TierOUName    = $arrTierOU[$i]
 
-        #.Finding objects
-        $Src_GroupsOU  = Get-ADOrganizationalUnit -Filter { Name -eq $LookupGroupOU } -SearchBase $Src_AdministrationOU.DistinguishedName  -Server $Src_Domain.DNSRoot
-        $Dest_GroupsOU = Get-ADOrganizationalUnit -Filter { Name -eq $LookupGroupOU } -SearchBase $Dest_AdministrationOU.DistinguishedName -Server $Dest_Domain.DNSRoot
+        
+        $Src_TierOU  = Get-ADOrganizationalUnit -Filter { Name -eq $TierOUName } -SearchBase $Src_AdministrationOU.DistinguishedName  -Server $Src_Domain.DNSRoot
+        $Dest_TierOU = Get-ADOrganizationalUnit -Filter { Name -eq $TierOUName } -SearchBase $Dest_AdministrationOU.DistinguishedName -Server $Dest_Domain.DNSRoot
       
-        #.Filling-up group membership
-        if ($Src_GroupsOU -and $Dest_GroupsOU) 
+        if ($Src_TierOU -and $Dest_TierOU) 
         {
-            #.Find source and destination domain local groups 
-            $Src_LSTX  = Get-ADGroup -Filter { Name -eq $LookupLSTX } -SearchBase $Src_GroupsOU.DistinguishedName  -SearchScope OneLevel -Server $Src_Domain.DNSRoot
-            $Dest_LSTX = Get-ADGroup -Filter { Name -eq $LookupLSTX } -SearchBase $Dest_GroupsOU.DistinguishedName -SearchScope OneLevel -Server $Dest_Domain.DNSRoot
-
-            #.Find source and destination global groups
-            $Src_GSGroups  = Get-ADGroup -Filter { Name -like $LookupGS } -SearchBase $Src_GroupsOU.DistinguishedName  -SearchScope OneLevel -Server $Src_Domain.DNSRoot
-            $Dest_GSGroups = Get-ADGroup -Filter { Name -like $LookupGS } -SearchBase $Dest_GroupsOU.DistinguishedName -SearchScope OneLevel -Server $Dest_Domain.DNSRoot
-
-            if ($Src_LSTX -and $Dest_GSGroups) 
+            $Src_GroupsOU  = Get-ADOrganizationalUnit -Filter { Name -eq $LookupGroupOU } -SearchBase $Src_TierOU.DistinguishedName -SearchScope OneLevel -Server $Src_Domain.DNSRoot
+            $Dest_GroupsOU = Get-ADOrganizationalUnit -Filter { Name -eq $LookupGroupOU } -SearchBase $Dest_TierOU.DistinguishedName -SearchScope OneLevel -Server $Dest_Domain.DNSRoot
+            
+            if ($Src_GroupsOU -and $Dest_GroupsOU) 
             {
-                $Dest_GSGroups | ForEach-Object {
-                    try {
-                        Add-ADGroupMember -Identity $Src_LSTX -Members $_ -Credential $Cred
-                    } 
-                    catch {
-                        $res += "$($Src_LSTX.DistinguishedName): $($_.Exception.Message)"
-                    } 
-                }
-            }
+                #.Find source and destination domain local groups 
+                $Src_LSTX  = Get-ADGroup -Filter { Name -eq $LookupLSTX } -SearchBase $Src_GroupsOU.DistinguishedName  -SearchScope OneLevel -Server $Src_Domain.DNSRoot
+                $Dest_LSTX = Get-ADGroup -Filter { Name -eq $LookupLSTX } -SearchBase $Dest_GroupsOU.DistinguishedName -SearchScope OneLevel -Server $Dest_Domain.DNSRoot
 
-            if ( $Dest_LSTX -and $Src_GSGroups) 
-            {
-                $Src_GSGroups | ForEach-Object {
-                    try {
-                        Get-ADGroup $Dest_LSTX -Server $DestDomDns -Credential $Cred | Add-ADGroupMember -Members (Get-ADGroup $_ -Server $SrcDomDns) -Credential $Cred
+                #.Find source and destination global groups
+                $Src_GSGroups  = Get-ADGroup -Filter { Name -like $LookupGS } -SearchBase $Src_GroupsOU.DistinguishedName  -SearchScope OneLevel -Server $Src_Domain.DNSRoot
+                $Dest_GSGroups = Get-ADGroup -Filter { Name -like $LookupGS } -SearchBase $Dest_GroupsOU.DistinguishedName -SearchScope OneLevel -Server $Dest_Domain.DNSRoot
+
+                if ($Src_LSTX -and $Dest_GSGroups) 
+                {
+                    $Dest_GSGroups | ForEach-Object {
+                        try {
+                            Add-HADGroupMember -Group $Src_LSTX -Member $_ -Server $SrcDomDns -Credential $Cred
+                        } 
+                        catch {
+                            $res += "$($Src_LSTX.DistinguishedName): $($_.Exception.Message)"
+                        } 
                     }
-                    catch {
-                        $res += "$($Dest_LSTX.DistinguishedName): $($_.Exception.Message)"
+                }
+
+                if ( $Dest_LSTX -and $Src_GSGroups) 
+                {
+                    $Src_GSGroups | ForEach-Object {
+                        try {
+                            Add-HADGroupMember -Group $Dest_LSTX -Member $_ -Server $DestDomDns -Credential $Cred
+                        }
+                        catch {
+                            $res += "$($Dest_LSTX.DistinguishedName): $($_.Exception.Message)"
+                        }
                     }
                 }
             }
@@ -956,7 +1039,7 @@ function Add-ManagerToEA {
 
     #.Adding the group Tier 0 Managers to the Group Enterprise Admins
     Try {
-        Get-ADGroup $RootEA.DistinguishedName -Server $RootDomainDns -Credential $Cred | Add-ADGroupMember -Members (Get-ADGroup $GST0Man -Server $SrcDomain)
+        Add-HADGroupMember -Group $RootEA -Member $GST0Man -Server $RootDomainDns -Credential $Cred
         $result = 0
     }
     Catch {
@@ -1000,7 +1083,7 @@ function Add-GroupsOverDomain {
         $xmlSkeleton = [xml](Get-Content .\Configs\TasksSequence_HardenAD.xml -Encoding utf8)
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Successfuly loaded TasksSequence_HardenAD.xml to memory" + (Get-PSCallStack)[1].Command
     } Catch {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! !!! Error: could not load TasksSequence_HardenAD.xml file!" + (Get-PSCallStack)[1].Command
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Error: could not load TasksSequence_HardenAD.xml file!" + (Get-PSCallStack)[1].Command
     }
 
     #.Retrieving Enterprise Admins group name and Tier 0 Managers group name
@@ -1027,7 +1110,7 @@ function Add-GroupsOverDomain {
             try {
                 $res = [bool](Get-ADGroup -Filter { Name -eq $T0Mngr } -Server $Domain)
             }
-            catch [Microsoft.ActiveDirectory.Management.ADServerDownException] {
+            catch {
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> .........................: !!! ($($Domain)) could not be joined!"
                 Continue
             }
@@ -1069,8 +1152,8 @@ function Add-GroupsOverDomain {
     if (Test-Path .\Logs\Debug\$DbgFile) {
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
         if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*")) {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8 
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
 
     }
@@ -1078,7 +1161,7 @@ function Add-GroupsOverDomain {
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }

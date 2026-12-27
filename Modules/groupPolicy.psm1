@@ -7,18 +7,24 @@
 ##  Author: contact@hardenad.net                                ##
 ##################################################################
 function Write-DebugMessage {
+    <#
+        .SYNOPSIS
+        Appends a timestamped line to the debug buffer of the calling task function.
+
+        .DESCRIPTION
+        The line is accumulated in $script:dbgBuffer and written to disk once, when the calling function
+        ends - the convention followed by every task function of the product. The buffer is module-scoped
+        because a called function cannot write into the local variables of its caller; each task runs in its
+        own process, so no state is ever carried from one run to the next.
+        The caller is responsible for resetting the buffer on entry and for flushing it on exit.
+    #>
     [CmdletBinding()]
     param (
         [Parameter(Mandatory = $true)]
         [string]$Message
     )
 
-    try {
-        Add-Content -Path $DebugLogPath -Value "$(Get-Date -UFormat "%Y-%m-%d %T") $Message"
-    }
-    catch {
-        Write-Warning "Failed to write debug message to log file: $_"
-    }
+    $script:dbgBuffer += (Get-Date -UFormat "%Y-%m-%d %T ") + $Message
 }
 
 ##################################################################
@@ -88,7 +94,7 @@ Function Convert-MigrationTable {
             $resultat = 0
         }
         #.Ensuring a migtable file is present
-        if (-not(Test-Path ($gpoPath + "\hardenad.migtable"))) {
+        if (-not(Test-Path ($gpoPath + "\HardenAD.migtable"))) {
             #.Not needed.
             $resultCode = $false
             $resultat = 0
@@ -105,13 +111,13 @@ Function Convert-MigrationTable {
     #.as a variable stored as %xxxx% - this is the value you should find in the translation.XML file. 
     if ($resultCode) {
         # Opening the migtable file to a text format - if failed, the function stop.
-        $xmlData = Get-Content ($gpoPath + "\hardenad.migtable") -ErrorAction Stop -Encoding utf8
+        $xmlData = Get-Content ($gpoPath + "\HardenAD.migtable") -ErrorAction Stop -Encoding utf8
 
         #.Opening the xml data from the tasks sequence for translation then filtering to the needed data
         $xmlRefs = ([xml](Get-Content .\Configs\TasksSequence_HardenAD.xml -ErrorAction Stop)).Settings.Translation.wellKnownID
         
         # Opening the migtable file to a XML format - if failed, the function stop.
-        $xmlObjs = ([xml](Get-Content ($gpoPath + "\hardenad.migtable") -ErrorAction Stop -Encoding utf8)).MigrationTable.mapping
+        $xmlObjs = ([xml](Get-Content ($gpoPath + "\HardenAD.migtable") -ErrorAction Stop -Encoding utf8)).MigrationTable.mapping
 
         #.Translating migration
         # Update each entry of the Harden.migtable file (XML file)
@@ -135,7 +141,7 @@ Function Convert-MigrationTable {
         }
 
         #.Once all objets in XML translation are parsed, we can save the new migration file
-        $null = $xmlData | Out-File ($gpoPath + "\translated.migtable") -Force 
+        $null = $xmlData | Out-File ($gpoPath + "\translated.migtable") -Encoding unicode -Force 
     }
 
     ## Return translated xml
@@ -187,7 +193,7 @@ Function Convert-GpoPreferencesXml {
         $xmlPref = ([xml](Get-Content ($gpoPath + "\translation.xml" ) -Encoding utf8)).translation.Preferences.replace
 
         ForEach ($xmlObj in $gciPath) {
-            $backupXml = $xmlObj.DirectoryName + "\" + $xmlObj.name + ".backup"
+            $backupXml = $xmlObj.DirectoryName + "/" + $xmlObj.name + ".backup"
             if (-not(Test-Path $backupXml)) {
                 Copy-Item $xmlObj.FullName $backupXml
             }
@@ -299,11 +305,15 @@ Function Import-WmiFilters {
     ## When dealing with 2008R2, we need to import AD module first
     if ((Get-WMIObject win32_operatingsystem).name -like "*2008*") {
         Try { 
-            Import-Module ActiveDirectory
+            Import-Module HMAD
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
         } 
         Catch {
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module." 
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         }
     }
     ## Get Current Location
@@ -317,7 +327,11 @@ Function Import-WmiFilters {
     }
     Catch {
         $Resultat = 2
+        $ErrLine = $_.InvocationInfo.ScriptLineNumber
+        $ErrText = $_.InvocationInfo.Line
+        if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! FAILED loading xml skeleton file "
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
     }
 
     if ($resultat -ne 2) {
@@ -335,7 +349,7 @@ Function Import-WmiFilters {
             else {
                 ## Tips really usefull from the-wabbit: 
                 ## https://serverfault.com/questions/919297/importing-gpo-wmi-filter-mof-file
-                $mofPath = $curDir + "\inputs\GroupPolicies\WmiFilters\" + $filterData.Source
+                $mofPath = $curDir + "\Inputs\GroupPolicies\WmiFilters\" + $filterData.Source
 
                 #.Rewriting data to fetch to the new domain (version 2.0)
                 if (Test-Path ($mofPath + ".tmp")) {
@@ -356,7 +370,7 @@ Function Import-WmiFilters {
                 $Output = $mofPath + ".tmp"
 
                 try {
-                    $noSplash = mofcomp.exe -N:root\Policy ($Output) | Out-Null
+                    $noSplash = Import-PSGPOWmiFilter -Path $Output -ErrorAction Stop | Out-Null
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> WMI Filter $Output  imported successfully."
 
                 }
@@ -365,6 +379,7 @@ Function Import-WmiFilters {
                     
                     $ResMess = "Some filter were not imported successfully."
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! WMI Filter $Output failed to be imported."
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                 }
                 
                 Remove-Item ($Output) -Force
@@ -391,18 +406,18 @@ Function Import-WmiFilters {
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| INIT  ROTATIVE  LOG "
     if (Test-Path .\Logs\Debug\$DbgFile)
     {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept"
+        if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*"))
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
-
     }
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| STOP  ROTATIVE  LOG "
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
     ## Return translated xml
     return (New-Object -TypeName psobject -Property @{ResultCode = $resultat ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
@@ -442,14 +457,9 @@ Function New-GpoObject {
     param(
     )
 
-    ## Set Debug log file path and create it if not exists
-    $DebugLogPath = ".\Logs\Debug\Debug_{0}.log" -f $MyInvocation.MyCommand
-    if (!(Test-Path $DebugLogPath)) {
-        New-Item -ItemType File -Path $DebugLogPath -Force | Out-Null
-    }
-
     ## Function Log Debug File
-    
+    $DbgFile = 'Debug_{0}.log' -f $MyInvocation.MyCommand
+    $script:dbgBuffer = @()
 
     ## Start Debug Trace
     Write-DebugMessage "****"
@@ -457,14 +467,12 @@ Function New-GpoObject {
     Write-DebugMessage "****"
 
     ## Indicates caller and options used
-    $caller = "---> Function caller..........: " + (Get-PSCallStack)[1].Command
-    Write-DebugMessage $caller
-    #Write-DebugMessage "---> Function caller..........: " + (Get-PSCallStack)[1].Command
+    Write-DebugMessage ("---> Function caller..........: " + (Get-PSCallStack)[1].Command)
 
     ## When dealing with 2008R2, we need to import AD module first
     if ((Get-WMIObject win32_operatingsystem).name -like "*2008*") {
-        Import-Module ActiveDirectory -ErrorAction Stop
-        Import-Module GroupPolicy -ErrorAction Stop
+        Import-Module HMAD -ErrorAction Stop
+        Import-Module HMAD -ErrorAction Stop
         Write-DebugMessage "---> OS is 2008/R2, added AD module."
         Write-DebugMessage "---> OS is 2008/R2, added GroupPolicy module."
     }
@@ -481,7 +489,7 @@ Function New-GpoObject {
     Catch {
         $Result = 2
         Write-DebugMessage "---! FAILED loading xml skeleton file "
-        Write-DebugMessage "---! Error: $($_.ToString())"
+        Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
     }
     
     ## Recovering GPOs data
@@ -490,6 +498,14 @@ Function New-GpoObject {
     $GpoData = Select-Xml $xmlFile -XPath "//*/GroupPolicies/GPO[@Validation='Yes']" | Select-Object -ExpandProperty Node
     Write-DebugMessage "---> Recovering GPOs data from xml file : success (validation-'Yes' only)"
     $pdc = (Get-ADDomain).PDCEmulator
+
+    ## Counters feeding the returned message: on a single deployment run, the csv is the only recap of what
+    ## the task actually did.
+    $GpoTotal    = @($GpoData).Count
+    $GpoCreated  = 0
+    $GpoExisting = 0
+    $GpoErrIdx   = 0
+    Write-DebugMessage "---> $GpoTotal GPO to process"
 
     ## Analyzing and processing
     if ($Result -ne 2) {
@@ -506,9 +522,10 @@ Function New-GpoObject {
 
             if ($gpChek -or $gpVali -eq "No") 
 			{
-                if ($gpChek) 
+                if ($gpChek)
 				{
 					Write-DebugMessage "---> GPO $gpName already exists."
+					$GpoExisting++
 				}
 				if ($gpVali -eq "No")
 				{
@@ -523,15 +540,17 @@ Function New-GpoObject {
                 Write-DebugMessage " "
                 Write-DebugMessage "---> Creating GPO $gpName"
                 Try {
-                    $null = New-Gpo -Name $gpName -Comment $gpDesc -ErrorAction SilentlyContinue
+                    $null = New-Gpo -Name $gpName -Comment $gpDesc -ErrorAction Stop
                     Write-DebugMessage "---> GPO $gpName has been created."
                     $gpFlag = $true
+                    $GpoCreated++
                 }
                 Catch {
                     $gpFlag = $false
                     Write-DebugMessage "---! Error when creating GPO $gpName "
-                    Write-DebugMessage "---! Error: $($_.ToString())"
+                    Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     $result = 1
+                    $GpoErrIdx++
                 }
             }
 
@@ -562,10 +581,11 @@ Function New-GpoObject {
                 }
                 Catch {
                     $result = 1
+                    $GpoErrIdx++
                     $errMess += " Failed to import at least one GPO : $Error[0]"
                     $errMess += ""
                     Write-DebugMessage "---! Failed to import Datas of GPO $gpName"
-                    Write-DebugMessage "---! Error: $($_.ToString())"
+                    Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     $importFlag = $false
                 }
 
@@ -587,17 +607,18 @@ Function New-GpoObject {
 
                         Try {
                             if ($hasFilter) {
-                                Set-ADObject $GpoDN -replace @{gPCWQLFilter = $wmiLinkVal } -ErrorAction Continue -Server $pdc
+                                Set-ADObject $GpoDN -replace @{gPCWQLFilter = $wmiLinkVal } -ErrorAction Stop -Server $pdc
                             }
                             else {
-                                Set-ADObject $GpoDN -Add @{gPCWQLFilter = $wmiLinkVal } -ErrorAction Continue -Server $pdc
+                                Set-ADObject $GpoDN -Add @{gPCWQLFilter = $wmiLinkVal } -ErrorAction Stop -Server $pdc
                             }
                             Write-DebugMessage "---> WMI Filter of GPO $gpName has been set."
                         }
                         Catch {
                             $Result = 1
-                            Write-DebugMessage "---!Error while setting WMI Filter of GPO $gpName."
-                            Write-DebugMessage "---! Error: $($_.ToString())"
+                            $GpoErrIdx++
+                            Write-DebugMessage "---! Error while setting WMI Filter of GPO $gpName."
+                            Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                         }
                     } 
                 }
@@ -631,7 +652,7 @@ Function New-GpoObject {
                     }
                     catch {
                         #To write
-                        Write-DebugMessage "---! Error: $($_.ToString())"
+                        Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     }
                 }
                 #.Space
@@ -642,7 +663,7 @@ Function New-GpoObject {
                     }
                     catch {
                         #To write
-                        Write-DebugMessage "---! Error: $($_.ToString())"
+                        Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     }     
                 }
                 $SrcGrpName = $newGrpName
@@ -671,36 +692,34 @@ Function New-GpoObject {
                     }
                     if ($notExist) {
                         Try {
-                            $null = New-ADGroup -Name $GrpName -Path $GrpPath -Description "DENY GPO: $GpName" -GroupCategory Security -GroupScope DomainLocal -ErrorAction SilentlyContinue
+                            $null = New-ADGroup -Name $GrpName -Path $GrpPath -Description "DENY GPO: $GpName" -GroupCategory Security -GroupScope DomainLocal -ErrorAction Stop
                         }
                         Catch {
                             #.Failed Creation, set error code to Error
                             $result = 1
+                    $GpoErrIdx++
                             $errMess += " Error: failed to create GPO group $grpName"
                             Write-DebugMessage "---! Error: failed to create GPO group $grpName"
-                            Write-DebugMessage "---! Error: $($_.ToString())"
+                            Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                         }
                     }
 
                     $NtAcct = (Get-ADDomain).NetBIOSName + "\" + $GrpName
-                    $NBName = [System.Security.Principal.NTAccount]$NtAcct
+                    $NBName = $NtAcct
 
                     #.Applying deny permission
                     Try {
                         $mygpo = Get-GPO -Name $GpName
-                        $adgpo = [ADSI]("LDAP://CN=`{$($mygpo.Id.guid)`},CN=Policies,CN=System," + (Get-ADDomain).DistinguishedName)
-                        $rule = New-Object System.DirectoryServices.ActiveDirectoryAccessRule($NBName, "ExtendedRight", "Deny", [Guid]"edacfd8f-ffb3-11d1-b41d-00a0c968f939")
-        
-                        $acl = $adgpo.ObjectSecurity
-                        $acl.AddAccessRule($rule)
-                        $adgpo.CommitChanges()
+                        $adgpo = "CN=`{$($mygpo.Id.guid)`},CN=Policies,CN=System," + (Get-ADDomain).DistinguishedName
+                        Add-HADObjectPermission -Identity $adgpo -Sid (Get-ADGroup $GrpName).SID -Right "ExtendedRight" -RightType "Deny" -ObjectType "edacfd8f-ffb3-11d1-b41d-00a0c968f939"
                         Write-DebugMessage "---> Deny permission has been applied on GPO $GpName"
                     }
                     Catch {
                         $result = 1
+                    $GpoErrIdx++
                         $errMess += " Error: could not apply the deny permission on one or more GPO"
-                        Write-DebugMessage "---!Error while applying  Deny permission on GPO $GpName"
-                        Write-DebugMessage "---! Error: $($_.ToString())"
+                        Write-DebugMessage "---! Error while applying Deny permission on GPO $GpName"
+                        Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     }
                 }
 
@@ -718,20 +737,21 @@ Function New-GpoObject {
                     }
                     if ($notExist) {
                         Try {
-                            $null = New-ADGroup -Name $GrpName -Path $GrpPath -Description "APPLY GPO: $GpName" -GroupCategory Security -GroupScope DomainLocal -ErrorAction SilentlyContinue
+                            $null = New-ADGroup -Name $GrpName -Path $GrpPath -Description "APPLY GPO: $GpName" -GroupCategory Security -GroupScope DomainLocal -ErrorAction Stop
                         }
                         Catch {
                             #.Failed Creation, set error code to Error
                             $result = 1
+                    $GpoErrIdx++
                             $errMess += " Error: failed to create GPO group $grpName"
                             Write-DebugMessage "---! Error: failed to create GPO group $grpName"
-                            Write-DebugMessage "---! Error: $($_.ToString())"
+                            Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                         }
                     }
 
                     #.adding new security filter permissions
                     $NtAcct = (Get-ADDomain).NetBIOSName + "\" + $GrpName
-                    $NBName = [System.Security.Principal.NTAccount]$NtAcct
+                    $NBName = $NtAcct
 
                     #.Applying Security Filter
                     Try {
@@ -741,13 +761,15 @@ Function New-GpoObject {
                     }
                     Catch {
                         $result = 1
+                    $GpoErrIdx++
                         $errMess += " Error: could not apply the apply permission on one or more GPO"
                         Write-DebugMessage "---! Error while setting Apply permission on $GpName"
-                        Write-DebugMessage "---! Error: $($_.ToString())"
+                        Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     }
 
                     #.recover group name to adapt with AD running language
                     $AuthUsers = (Get-ADObject -LDAPFilter "(&(objectSID=S-1-5-11))" -Properties msDS-PrincipalName)."msDS-PrincipalName"
+                    if (-not $AuthUsers) { $AuthUsers = "NT AUTHORITY\Authenticated Users" }
 
                     #.reset permission for Authenticated Users
                     Try {
@@ -756,9 +778,10 @@ Function New-GpoObject {
                     }
                     Catch {
                         $result = 1
+                    $GpoErrIdx++
                         $errMess += " Error: failed to rewrite S-1-5-11 from security filter list"
                         Write-DebugMessage "---! ERROR while resetting Permission for authenticated on $GpName"
-                        Write-DebugMessage "---! Error: $($_.ToString())"
+                        Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     }
                 }
 
@@ -770,14 +793,15 @@ Function New-GpoObject {
                         $gpLinked = Get-ADObject -Filter { DistinguishedName -eq $gpPath } -Properties gpLink | Select-Object -ExpandProperty gpLink | Where-Object { $_ -Match ("LDAP://CN={" + (Get-Gpo -Name $gpName).ID + "},") }
                         if ($gpLinked) {
                             Try {
-                                $null = Set-GPLink -Name $gpName -Target $gpPath -LinkEnabled $gpLink.Enabled -Enforced $gpLink.enforced -ErrorAction 
+                                $null = Set-GPLink -Name $gpName -Target $gpPath -LinkEnabled $gpLink.Enabled -Enforced $gpLink.enforced -ErrorAction Stop
                                 Write-DebugMessage "---> GPO $GpName has been linked to OU $gpPath"
                             }
                             Catch {
                                 $result = 1
+                    $GpoErrIdx++
                                 $errMess += " Error: could not link one or more GPO"
                                 Write-DebugMessage "---! ERROR while linking GPO $GpName to OU $gpPath"
-                                Write-DebugMessage "---! Error: $($_.ToString())"
+                                Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                             }
                         }
                         Else {
@@ -787,9 +811,10 @@ Function New-GpoObject {
                             }
                             Catch {
                                 $result = 1
+                    $GpoErrIdx++
                                 $errMess += " Error: could not link one or more GPO"
                                 Write-DebugMessage "---! ERROR while linking GPO $GpName to OU $gpPath"
-                                Write-DebugMessage "---! Error: $($_.ToString())"
+                                Write-DebugMessage "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                             }
                         }
                     }
@@ -797,6 +822,10 @@ Function New-GpoObject {
             }
         }
 
+        ## What the task actually did, for the run log and the csv.
+        $errMess = "$GpoCreated GPO created, $GpoExisting already present out of $GpoTotal"
+        if ($GpoErrIdx -gt 0) { $errMess += " - $GpoErrIdx error(s)" }
+        Write-DebugMessage "---> Decision Metrics: $GpoCreated created / $GpoExisting present / $GpoErrIdx error(s) out of $GpoTotal"
     }
     Else {
         $errMess = "Failed to load powerShell modules - canceled."
@@ -806,11 +835,21 @@ Function New-GpoObject {
     ## Exit
     Write-DebugMessage "---> function return RESULT: $result"
     Write-DebugMessage "===| INIT  ROTATIVE  LOG "
-    
+    if (Test-Path .\Logs\Debug\$DbgFile)
+    {
+        Write-DebugMessage "---> Rotate log file......: 1000 last entries kept"
+        if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*"))
+        {
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
+        }
+    }
     Write-DebugMessage "===| STOP  ROTATIVE  LOG "
-    Write-DebugMessage "**** "
+    Write-DebugMessage "****"
     Write-DebugMessage "**** FUNCTION ENDS"
-    Write-DebugMessage "**** "
+    Write-DebugMessage "****"
+    $script:dbgBuffer | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
+
     ## Return function results
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ErrMess ; TaskExeLog = $ErrMess })
 }
@@ -858,18 +897,34 @@ Function Set-GptTmplSID {
         "S-1-5-21-1646015392-45128516-3240267615-3157;%T2-Operators%"
     )
 
+    ## $Bootstrapped rules whether the rewrite may happen at all: without it, a failed load leaves $gpoPath
+    ## empty and the file is written to a path relative to the current directory instead of the backup.
+    $Bootstrapped = $true
+    $Result       = 0
+    $SidRewritten = 0
+
     Try {
         # - Loading xmlRef file
         $xmlTS = [xml](Get-Content .\Configs\TasksSequence_HardenAD.xml -Encoding UTF8 -ErrorAction Stop)
         $xmlTranslation = $xmlTS.Settings.Translation.wellKnownID
         # - find Gpo path
-        $gpoPath = (Get-ChildItem .\Inputs\GroupPolicies -Recurse | Where-Object { $_.Name -eq $GpoBackupID }).FullName
+        $gpoPath = (Get-ChildItem .\Inputs\GroupPolicies -Recurse -Directory | Where-Object { $_.Name -eq $GpoBackupID }).FullName
+        if ([String]::IsNullOrWhiteSpace($gpoPath)) {
+            Throw "No backup folder named '$GpoBackupID' under .\Inputs\GroupPolicies"
+        }
         # - Loading inf file
-        $GptTmpl = Get-Content "$($gpoPath)\DomainSysvol\GPO\Machine\microsoft\Windows nt\SecEdit\GptTmpl.inf" -Encoding Unicode -ErrorAction Stop
+        $GptPath = (Get-ChildItem $gpoPath -Recurse -File -Filter "GptTmpl.inf" | Select-Object -First 1).FullName
+        $GptTmpl = Get-Content $GptPath -Encoding Unicode -ErrorAction Stop
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Backup folder resolved: $gpoPath"
     }
     Catch {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! Error: $($_.ToString())"
+        $Bootstrapped = $false
+        $Result  = 2
+        $ResMess = "Could not load the GptTmpl.inf of backup '$GpoBackupID' - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! CONFIG FATAL at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
     }
+
+    if ($Bootstrapped) {
 
     # Modus Operandi...
     $newArray = @()
@@ -885,10 +940,19 @@ Function Set-GptTmplSID {
         # finding sid (if any)
         Try {
             $newSID = (Get-ADObject -Filter { samAccountName -eq $findThisSID } -ErrorAction Stop -Properties ObjectSID).ObjectSID
-        } 
+            if ([String]::IsNullOrWhiteSpace($newSID)) {
+                ## No match: the placeholder is kept, and the SID of the development domain stays in the file.
+                $newSID = $TranslateIt
+                $Result = 1
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! '$findThisSID' not found in the domain: the original SID is left untouched"
+            } Else {
+                $SidRewritten++
+            }
+        }
         Catch {
             $newSID = $TranslateIt
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "-!!! Error: $($_.ToString())"
+            $Result = 1
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         }
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> New SID will be: $NewSID"
         #  adding to array
@@ -908,25 +972,35 @@ Function Set-GptTmplSID {
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- ----> new line value: $($tmpLine)"
     }
     # outing file.
-    $newFile | Out-File "$($gpoPath)\DomainSysvol\GPO\Machine\microsoft\Windows nt\SecEdit\GptTmpl.inf" -Encoding unicode -Force
+    Try {
+        $newFile | Out-File $GptPath -Encoding unicode -Force -ErrorAction Stop
+        $ResMess = "$SidRewritten SID rewritten out of $(@($KnownSIDs).Count) in the GptTmpl.inf"
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Decision Metrics: $SidRewritten SID rewritten out of $(@($KnownSIDs).Count)"
+    }
+    Catch {
+        $Result  = 2
+        $ResMess = "Could not write the GptTmpl.inf - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
+    }
+    }
 
     ## Exit
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> function return RESULT: $Result"
-    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "=== | INIT  ROTATIVE  LOG "
+    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| INIT  ROTATIVE  LOG "
     if (Test-Path .\Logs\Debug\$DbgFile) {
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
         if (((Get-WMIObject win32_operatingsystem).name -notlike "*2008*")) {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
     }
-    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "=== | STOP  ROTATIVE  LOG "
+    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| STOP  ROTATIVE  LOG "
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
-    return (New-Object -TypeName psobject -Property @{ResultCode = 0 ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
+    return (New-Object -TypeName psobject -Property @{ResultCode = $Result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
     
 }
 

@@ -18,6 +18,9 @@
 
 Param()
 
+# HMAD, and what PowerShell Core does not have: hmadCompat.psm1 is copied next to this script by the GPO.
+if (-not (Get-Module -Name hmadCompat)) { Import-Module "$PSScriptRoot/hmadCompat.psm1" }
+
 # FUNCTION: WRITE-DEBUGLOG
 # This function will add log information to the debug file. It ensure a proper formating.
 Function Write-DebugLog
@@ -89,7 +92,7 @@ $debugMessage  = @()
 $debugMessage += Write-DebugLog inf "--------------------`n### SCRIPT START ###`n--------------------"
 
 # Secondly, ensure we are running as administrator
-if ((New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+if ([Environment]::IsPrivilegedProcess)
 {
     $debugMessage += Write-DebugLog inf "RUN AS ADMINISTRATOR: True"
 } Else {
@@ -109,7 +112,7 @@ Try {
 
 try {
     $domainName = (Get-ADDomain).DNSRoot
-    $hardenNetlogonPath = Join-Path -Path "\\$domainName" -ChildPath "SYSVOL\$domainName\scripts\HardenAD\HAD-TS-Local-admins-groups\Set-LocalAdminGroups"
+    $hardenNetlogonPath = "\\$domainName\SYSVOL\$domainName\scripts\HardenAD\HAD-TS-Local-admins-groups\Set-LocalAdminGroups"
     $debugMessage += Write-DebugLog inf "[NETLOGON HARDEN PATH : $hardenNetlogonPath]"
 }
 catch {
@@ -120,7 +123,7 @@ catch {
 
 
 Try {
-    $myConfig = [xml](Get-Content "$hardenNetlogonPath\configuration-custom.xml" -Encoding UTF8 -ErrorAction SilentlyContinue)
+    $myConfig = [xml](Get-Content (Resolve-HADPath "$hardenNetlogonPath\configuration-custom.xml") -Encoding UTF8 -ErrorAction SilentlyContinue)
     $debugMessage += Write-DebugLog inf "File 'configuration-custom.xml' loaded"
 } Catch {
     $debugMessage += Write-DebugLog error "File 'configuration-custom.xml' is not accessible!"

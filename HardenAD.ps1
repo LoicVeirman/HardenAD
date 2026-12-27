@@ -83,12 +83,12 @@ Param(
     $NoConfirmationForRootDomain,
 
     [Parameter(ParameterSetName = 'TASK')]
-    [ValidateSet('All','Activate Active Directory Recycle Bin','Create administration accounts','Create administration groups','Default computer location on creation','Default user location on creation','Enforce delegation model through ACEs','Import additional WMI Filters','Import new GPO or update existing ones','Prepare GPO files before GPO import','Restrict computer junction to the domain','Reset HAD Protected Groups Memberships','Set Administration Organizational Unit','Set GPO Central Store','Set Legacy Organizational Unit','Set Notify on every Site Links','Set Provisioning Organizational Unit','Set Tier 0 Organizational Unit','Set Tier 1 and Tier 2 Organizational Unit','Setup LAPS permissions over the domain','Update Ad schema for LAPS and deploy PShell tools','Update LAPS deployment scripts','Upgrade Domain Functional Level','Upgrade Forest Functional Level')]
+    [ValidateSet('All','Activate Active Directory Recycle Bin','Create administration accounts','Create administration groups','Create Tier 0 Authentication Silo','Default computer location on creation','Default user location on creation','Enforce delegation model through ACEs','Import additional WMI Filters','Import new GPO or update existing ones','Prepare GPO files before GPO import: Allow Computer ReUse','Prepare GPO files before GPO import: Local Admins','Prepare GPO files before GPO import: Silo Tier0','Reset HAD Protected Groups Memberships','Restrict computer junction to the domain','Set Administration Organizational Unit','Set GPO Central Store','Set Legacy Organizational Unit','Set Notify on every Site Links','Set Provisioning Organizational Unit','Set T1Legacy Organizational Unit','Set T2Legacy Organizational Unit','Set Tier 0 Organizational Unit','Set Tier 1 and Tier 2 Organizational Unit','Set Tier 1 Organizational Unit','Set Tier 2 Organizational Unit','Setup LAPS permissions over the domain','Setup Windows LAPS permissions','Update Ad schema for LAPS and deploy PShell tools','Update AD schema for Windows LAPS','Update LAPS deployment scripts','Update NetLogon Repository','Update Windows LAPS ADMX','Upgrade Domain Functional Level','Upgrade Forest Functional Level')]
     [Array]
     $EnableTask,
 
     [Parameter(ParameterSetName = 'TASK')]
-    [ValidateSet('All','Activate Active Directory Recycle Bin','Create administration accounts','Create administration groups','Default computer location on creation','Default user location on creation','Enforce delegation model through ACEs','Import additional WMI Filters','Import new GPO or update existing ones','Prepare GPO files before GPO import','Reset HAD Protected Groups Memberships','Restrict computer junction to the domain','Set Administration Organizational Unit','Set GPO Central Store','Set Legacy Organizational Unit','Set Notify on every Site Links','Set Provisioning Organizational Unit','Set Tier 0 Organizational Unit','Set Tier 1 and Tier 2 Organizational Unit','Setup LAPS permissions over the domain','Update Ad schema for LAPS and deploy PShell tools','Update LAPS deployment scripts','Upgrade Domain Functional Level','Upgrade Forest Functional Level')]
+    [ValidateSet('All','Activate Active Directory Recycle Bin','Create administration accounts','Create administration groups','Create Tier 0 Authentication Silo','Default computer location on creation','Default user location on creation','Enforce delegation model through ACEs','Import additional WMI Filters','Import new GPO or update existing ones','Prepare GPO files before GPO import: Allow Computer ReUse','Prepare GPO files before GPO import: Local Admins','Prepare GPO files before GPO import: Silo Tier0','Reset HAD Protected Groups Memberships','Restrict computer junction to the domain','Set Administration Organizational Unit','Set GPO Central Store','Set Legacy Organizational Unit','Set Notify on every Site Links','Set Provisioning Organizational Unit','Set T1Legacy Organizational Unit','Set T2Legacy Organizational Unit','Set Tier 0 Organizational Unit','Set Tier 1 and Tier 2 Organizational Unit','Set Tier 1 Organizational Unit','Set Tier 2 Organizational Unit','Setup LAPS permissions over the domain','Setup Windows LAPS permissions','Update Ad schema for LAPS and deploy PShell tools','Update AD schema for Windows LAPS','Update LAPS deployment scripts','Update NetLogon Repository','Update Windows LAPS ADMX','Upgrade Domain Functional Level','Upgrade Forest Functional Level')]
     [Array]
     $DisableTask
 )
@@ -96,7 +96,7 @@ Param(
 
 # Load modules
 try {
-    $modules = (Get-ChildItem .\modules).FullName
+    $modules = (Get-ChildItem .\Modules).FullName
     [void](Import-Module $modules -ErrorAction Stop)
 }
 catch {
@@ -477,48 +477,72 @@ $Block = {
         # Relocating the new pShell session to the same location as the calling script.
         Push-Location $Location
 
+        # PowerShell Core and HMAD: the commands which are called from here on.
+        Import-Module .\Modules\hmadCompat.psm1
+
         # Checking OS to handle pShell 2.0
         $is2k8r2 = (Get-WMIObject win32_operatingsystem).name -like "*2008*"
 
         # Loading modules, if needed.
-        Try { 
+        # $ModulesLoaded rules whether the function may be called at all: without it, the failure message
+        # below would be overwritten by the next Try, which would run against modules that are not there.
+        $ModulesLoaded = $true
+
+        Try {
             # Module loading...
             Switch ($is2k8r2)
             {
                 $true  { $null = $mods | ForEach-Object { Import-Module $_.fullName } }
                 $false { $null = $mods | ForEach-Object { Import-Module $_ }          }
             }
-        } Catch { 
+        } Catch {
             # The script block failed to load prerequiered module(s). Exiting.
-            $RunData = New-Object -TypeName psobject -Property @{ResultCode = 9 ; ResultMesg = "Error loading one or more module" ; TaskExeLog = "Error" }
+            # The exception carries the only usable clue - its type and the faulty line are kept, as this
+            # message is the sole trace an !ERROR! leaves behind.
+            $ModulesLoaded = $false
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $ErrMesg = "Error loading one or more module - " + $_.Exception.GetType().FullName + " at line " + $ErrLine + " [" + $ErrText + "] : " + $_.Exception.Message
+            $RunData = New-Object -TypeName psobject -Property @{ResultCode = 9 ; ResultMesg = $ErrMesg ; TaskExeLog = $ErrMesg }
         }
 
         # Run the expected function
-        Try {
-            # Checking for multiple parameters and OS: more than 1 parameter but greater than 2008 R2
-            if ($Parameters.count -gt 1 -and -not ($is2k8r2)) 
-            {
-                $RunData = . $Command @Parameters | Select-Object -ExcludeProperty PSComputerName, RunspaceId, PSShowComputerName
-            } 
-                        
-            # Checking for multiple parameters and OS: more than 1 parameter and is 2008 R2
-            if ($Parameters.count -gt 1 -and $is2k8r2) 
-            {
-                #-pShell 2.0 is not able to translate the multiple useParameters inputs from the xml file. We rewrite the parameters in a more compliant way.
-                $tmpParam = @() ; for ($i = 0 ; $i -lt $Parameters.count ; $i++) { $tmpParam += $Parameters[$i] }
-                
-                $RunData = . $Command @TmpParam | Select-Object -ExcludeProperty PSComputerName, RunspaceId, PSShowComputerName
+        if ($ModulesLoaded)
+        {
+            Try {
+                # Checking for multiple parameters and OS: more than 1 parameter but greater than 2008 R2
+                if ($Parameters.count -gt 1 -and -not ($is2k8r2))
+                {
+                    $RunData = . $Command @Parameters | Select-Object -ExcludeProperty PSComputerName, RunspaceId, PSShowComputerName
+                }
+
+                # Checking for multiple parameters and OS: more than 1 parameter and is 2008 R2
+                if ($Parameters.count -gt 1 -and $is2k8r2)
+                {
+                    #-pShell 2.0 is not able to translate the multiple useParameters inputs from the xml file. We rewrite the parameters in a more compliant way.
+                    $tmpParam = @() ; for ($i = 0 ; $i -lt $Parameters.count ; $i++) { $tmpParam += $Parameters[$i] }
+
+                    $RunData = . $Command @TmpParam | Select-Object -ExcludeProperty PSComputerName, RunspaceId, PSShowComputerName
+                }
+
+                # Checking for multiple parameters and OS: 1 parameter or none
+                if ($Parameters.count -le 1)
+                {
+                    $RunData = . $Command $Parameters | Select-Object -ExcludeProperty PSComputerName, RunspaceId, PSShowComputerName
+                }
+            } Catch {
+                # The exception is the only explanation an !ERROR! will ever have: its type, the faulty line
+                # and the instruction are kept alongside the message, whatever the called function does on
+                # its own side.
+                $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                $ErrText = $_.InvocationInfo.Line
+                if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                $ErrMesg = "Error launching the function " + $command + " - " + $_.Exception.GetType().FullName + " at line " + $ErrLine + " [" + $ErrText + "] : " + $_.Exception.Message
+                $RunData = New-Object -TypeName psobject -Property @{ResultCode = 9 ; ResultMesg = $ErrMesg ; TaskExeLog = $ErrMesg }
             }
-                        
-            # Checking for multiple parameters and OS: 1 parameter or none
-            if ($Parameters.count -le 1) 
-            {
-                $RunData = . $Command $Parameters | Select-Object -ExcludeProperty PSComputerName, RunspaceId, PSShowComputerName
-            }
-        } Catch {
-            $RunData = New-Object -TypeName psobject -Property @{ResultCode = 9 ; ResultMesg = "Error launching the function $command" ; TaskExeLog = "Error" }
         }
-        
+
         # Return the result
         $RunData
 }
@@ -768,7 +792,7 @@ if ($TShistoryLastRun -eq "" -and $TShistoryRootDns -eq "" -and $TShistoryDomain
         } Else {
             # This is a problem: we need to ensure that the sources are fresh.
             # To achieve this goal, we simply hunt for any translated.migtable file in the GroupPolicy folder (those file are generated by the script on its first run).
-            $TranslatedMigTable = Get-ChildItem C:\HardenAD\Inputs\GroupPolicies\ -Recurse -File -Filter "translated.migtable"
+            $TranslatedMigTable = Get-ChildItem .\Inputs\GroupPolicies\ -Recurse -File -Filter "translated.migtable"
             switch ($TranslatedMigTable.count) 
             {
                 0       { $allowedRun = $True  }
@@ -966,7 +990,8 @@ foreach ($task in $Tasks)
     write-host $resetAll$showCursor
     
     # Keeping a resume to be displayed at the end and exported to the output folder
-    $Resume += New-Object -TypeName psobject -Property @{ TaskID = $Task.Number ; TaskName = $task.Name ; TaskResult = $zText }
+    # TaskMessage carries the reason of the result: without it the csv states that a task failed but never why.
+    $Resume += New-Object -TypeName psobject -Property @{ TaskID = $Task.Number ; TaskName = $task.Name ; TaskResult = $zText ; TaskMessage = $result.ResultMesg }
     
     # Logging
     $SchedulrLoging += New-LogEntry "debug" @(("--- ----: TaskID     = " + $Task.Number), ("--- ----: TaskName   = " + $task.Name), "--- ----: TaskResult = $zText", ("--- ----: Message    = " + $result.ResultMesg))
@@ -989,7 +1014,7 @@ Write-Host $csvName                       -ForegroundColor DarkGray -NoNewline
 Write-Host "..."                          -ForegroundColor Gray     -NoNewline
 
 Try { 
-    $Resume | Select-Object TaskId, TaskResult, TaskName | Sort-Object TaskID | Export-Csv .\Logs\$CsvName -Delimiter "`t" -Encoding utf8 -NoTypeInformation
+    $Resume | Select-Object TaskId, TaskResult, TaskName, TaskMessage | Sort-Object TaskID | Export-Csv .\Logs\$CsvName -Delimiter "`t" -Encoding utf8 -NoTypeInformation
     Write-Host "success" -ForegroundColor Green
 } Catch {
     Write-Host "failure" -ForegroundColor red

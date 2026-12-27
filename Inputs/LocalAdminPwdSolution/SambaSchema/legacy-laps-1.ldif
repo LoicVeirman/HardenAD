@@ -1,0 +1,34 @@
+# Schema extension of the legacy LAPS for Samba AD (read by Modules/hmadCompat.psm1).
+# To be run by hand on the schema master, as root, once %ConfigurationDN% is replaced:
+#   ldbadd -H /var/lib/samba/private/sam.ldb --option="dsdb:schema update allowed=true" legacy-laps-1.ldif
+# Sources: https://samba.tranquil.it/doc/en/samba_advanced_methods-samba_configure_laps_legacy.html
+
+dn: CN=ms-Mcs-AdmPwd,CN=Schema,%ConfigurationDN%
+changetype: add
+objectClass: attributeSchema
+ldapDisplayName: ms-Mcs-AdmPwd
+adminDisplayName: ms-Mcs-AdmPwd
+adminDescription: Stores password of local Administrator account on workstation
+attributeId: 1.2.840.113556.1.8000.2554.50051.45980.28112.18903.35903.6685103.1224907.2.1
+attributeSyntax: 2.5.5.5
+omSyntax: 19
+isSingleValued: TRUE
+systemOnly: FALSE
+searchFlags: 904
+isMemberOfPartialAttributeSet: FALSE
+showInAdvancedViewOnly: FALSE
+
+dn: CN=ms-Mcs-AdmPwdExpirationTime,CN=Schema,%ConfigurationDN%
+changetype: add
+objectClass: attributeSchema
+ldapDisplayName: ms-Mcs-AdmPwdExpirationTime
+adminDisplayName: ms-Mcs-AdmPwdExpirationTime
+adminDescription: Stores timestamp of last password change
+attributeId: 1.2.840.113556.1.8000.2554.50051.45980.28112.18903.35903.6685103.1224907.2.2
+attributeSyntax: 2.5.5.16
+omSyntax: 65
+isSingleValued: TRUE
+systemOnly: FALSE
+searchFlags: 0
+isMemberOfPartialAttributeSet: FALSE
+showInAdvancedViewOnly: FALSE

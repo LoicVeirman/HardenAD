@@ -17,6 +17,9 @@ Param(
     $TargetDomain
 )
 
+# HMAD, and what PowerShell Core does not have.
+if (-not (Get-Module -Name hmadCompat)) { Import-Module "$PSScriptRoot/../../Modules/hmadCompat.psm1" }
+
 # Create Array
 $Array = @()
 
@@ -77,7 +80,7 @@ Write-Host $Array.Count -ForegroundColor Yellow -NoNewline
 Write-Host " computers" -ForegroundColor Gray
 
 # How many Accounts need to be reviewed ?
-$NoGood = $Array.Where({(($_.Owner -ne "$domain\$DAName") -and ($_.Owner -ne "$domain\$EAName") -and ($_.Owner -ne "$domain\$ASName"))})
+$NoGood = $Array.Where({ [String]$_.Owner -notin $DAsid, $EAsid, $ASsid })
 
 Write-Host "About " -NoNewline -ForegroundColor Gray
 Write-Host $NoGood.count -ForegroundColor Cyan -NoNewline
@@ -99,12 +102,9 @@ $NoGood | foreach {
     Try   {
             # Define Target
             $TargetObject = Get-ADComputer $SamAccountName -Server $TargetDomain
-            $AdsiTarget = [adsi]"LDAP://$($TargetObject.DistinguishedName)"
  
             # Set new Owner
-            $NewOwner = New-Object System.Security.Principal.NTAccount($DAName)
-            $AdsiTarget.PSBase.ObjectSecurity.SetOwner($NewOwner)
-            $AdsiTarget.PSBase.CommitChanges()
+            Set-OADUCObjectOwner -Identity $TargetObject.DistinguishedName -Owner $DAName -Server $TargetDomain -ErrorAction Stop
 
             Write-Host "`tSuccess" -ForegroundColor $succol
           }
@@ -133,8 +133,7 @@ $NoGood | foreach {
     Else 
     {
         Try   {
-                $ADObj.nTSecurityDescriptor.SetSecurityDescriptorSddlForm( $DefaultSecurityDescriptor )
-                Set-ADObject -Identity $ADObj.DistinguishedName -Replace @{ nTSecurityDescriptor = $ADObj.nTSecurityDescriptor } -Confirm:$false -Server $TargetDomain
+                Reset-HADObjectSddl -Identity $ADObj.DistinguishedName -Sddl $DefaultSecurityDescriptor -Server $TargetDomain
                 Write-Host "`tSuccess" -ForegroundColor $succol
               } 
         Catch {

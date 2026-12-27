@@ -1,0 +1,126 @@
+# Schema extension of Windows LAPS for Samba AD (read by Modules/hmadCompat.psm1).
+# To be run by hand on the schema master, as root, once %ConfigurationDN% is replaced:
+#   ldbadd -H /var/lib/samba/private/sam.ldb --option="dsdb:schema update allowed=true" windows-laps-1.ldif
+# Sources: https://learn.microsoft.com/windows-server/identity/laps/laps-technical-reference
+#          https://samba.tranquil.it/doc/en/samba_advanced_methods-samba_configure_laps.html
+
+dn: CN=ms-LAPS-PasswordExpirationTime,CN=Schema,%ConfigurationDN%
+changetype: add
+objectClass: attributeSchema
+ldapDisplayName: msLAPS-PasswordExpirationTime
+adminDisplayName: msLAPS-PasswordExpirationTime
+adminDescription: Windows LAPS - time when the current password is scheduled to expire (UTC)
+attributeId: 1.2.840.113556.1.6.44.1.1
+attributeSyntax: 2.5.5.16
+omSyntax: 65
+isSingleValued: TRUE
+systemOnly: FALSE
+searchFlags: 0
+isMemberOfPartialAttributeSet: FALSE
+showInAdvancedViewOnly: FALSE
+
+dn: CN=ms-LAPS-Password,CN=Schema,%ConfigurationDN%
+changetype: add
+objectClass: attributeSchema
+ldapDisplayName: msLAPS-Password
+adminDisplayName: msLAPS-Password
+adminDescription: Windows LAPS - current local admin password (JSON string)
+attributeId: 1.2.840.113556.1.6.44.1.2
+attributeSyntax: 2.5.5.5
+omSyntax: 19
+isSingleValued: TRUE
+systemOnly: FALSE
+searchFlags: 904
+isMemberOfPartialAttributeSet: FALSE
+showInAdvancedViewOnly: FALSE
+
+dn: CN=ms-LAPS-EncryptedPassword,CN=Schema,%ConfigurationDN%
+changetype: add
+objectClass: attributeSchema
+ldapDisplayName: msLAPS-EncryptedPassword
+adminDisplayName: msLAPS-EncryptedPassword
+adminDescription: Windows LAPS - encrypted current local admin password
+attributeId: 1.2.840.113556.1.6.44.1.3
+attributeSyntax: 2.5.5.10
+omSyntax: 4
+isSingleValued: TRUE
+systemOnly: FALSE
+searchFlags: 904
+isMemberOfPartialAttributeSet: FALSE
+showInAdvancedViewOnly: FALSE
+attributeSecurityGUID: f3531ec6-6330-4f8e-8d39-7a671fbac605
+
+dn: CN=ms-LAPS-EncryptedPasswordHistory,CN=Schema,%ConfigurationDN%
+changetype: add
+objectClass: attributeSchema
+ldapDisplayName: msLAPS-EncryptedPasswordHistory
+adminDisplayName: msLAPS-EncryptedPasswordHistory
+adminDescription: Windows LAPS - encrypted local admin password history
+attributeId: 1.2.840.113556.1.6.44.1.4
+attributeSyntax: 2.5.5.10
+omSyntax: 4
+isSingleValued: FALSE
+systemOnly: FALSE
+searchFlags: 904
+isMemberOfPartialAttributeSet: FALSE
+showInAdvancedViewOnly: FALSE
+attributeSecurityGUID: f3531ec6-6330-4f8e-8d39-7a671fbac605
+
+dn: CN=ms-LAPS-EncryptedDSRMPassword,CN=Schema,%ConfigurationDN%
+changetype: add
+objectClass: attributeSchema
+ldapDisplayName: msLAPS-EncryptedDSRMPassword
+adminDisplayName: msLAPS-EncryptedDSRMPassword
+adminDescription: Windows LAPS - encrypted DSRM password
+attributeId: 1.2.840.113556.1.6.44.1.5
+attributeSyntax: 2.5.5.10
+omSyntax: 4
+isSingleValued: TRUE
+systemOnly: FALSE
+searchFlags: 904
+isMemberOfPartialAttributeSet: FALSE
+showInAdvancedViewOnly: FALSE
+attributeSecurityGUID: f3531ec6-6330-4f8e-8d39-7a671fbac605
+
+dn: CN=ms-LAPS-EncryptedDSRMPasswordHistory,CN=Schema,%ConfigurationDN%
+changetype: add
+objectClass: attributeSchema
+ldapDisplayName: msLAPS-EncryptedDSRMPasswordHistory
+adminDisplayName: msLAPS-EncryptedDSRMPasswordHistory
+adminDescription: Windows LAPS - encrypted DSRM password history
+attributeId: 1.2.840.113556.1.6.44.1.6
+attributeSyntax: 2.5.5.10
+omSyntax: 4
+isSingleValued: FALSE
+systemOnly: FALSE
+searchFlags: 904
+isMemberOfPartialAttributeSet: FALSE
+showInAdvancedViewOnly: FALSE
+attributeSecurityGUID: f3531ec6-6330-4f8e-8d39-7a671fbac605
+
+dn: CN=ms-LAPS-CurrentPasswordVersion,CN=Schema,%ConfigurationDN%
+changetype: add
+objectClass: attributeSchema
+ldapDisplayName: msLAPS-CurrentPasswordVersion
+adminDisplayName: msLAPS-CurrentPasswordVersion
+adminDescription: Windows LAPS - GUID of most recent persisted password
+attributeId: 1.2.840.113556.1.6.44.1.7
+attributeSyntax: 2.5.5.10
+omSyntax: 4
+isSingleValued: TRUE
+systemOnly: FALSE
+searchFlags: 904
+isMemberOfPartialAttributeSet: FALSE
+showInAdvancedViewOnly: FALSE
+rangeLower: 16
+rangeUpper: 16
+attributeSecurityGUID: f3531ec6-6330-4f8e-8d39-7a671fbac605
+
+dn: CN=ms-LAPS-Encrypted-Password-Attributes,CN=Extended-Rights,%ConfigurationDN%
+changetype: add
+objectClass: controlAccessRight
+cn: ms-LAPS-Encrypted-Password-Attributes
+displayName: ms-LAPS-Encrypted-Password-Attributes
+rightsGuid: f3531ec6-6330-4f8e-8d39-7a671fbac605
+validAccesses: 48
+description: Windows LAPS - extended right for encrypted password attributes

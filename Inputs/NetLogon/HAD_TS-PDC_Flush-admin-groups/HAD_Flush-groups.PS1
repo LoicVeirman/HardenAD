@@ -11,6 +11,9 @@
 
 Param()
 
+# HMAD, and what PowerShell Core does not have: hmadCompat.psm1 is copied next to this script by the GPO.
+if (-not (Get-Module -Name hmadCompat)) { Import-Module "$PSScriptRoot/hmadCompat.psm1" }
+
 $Log = @()
 
 $Log += (Get-Date -UFormat "%Y-%m-%d %T ") + "****"

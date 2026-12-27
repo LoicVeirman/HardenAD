@@ -4,6 +4,12 @@
 #>
 Param()
 
+# The window needs WPF, that .NET only has on Windows.
+if ($IsLinux) {
+    Write-Host "This window only exists on Windows. On Linux, choose the GPO to import in Configs/TasksSequence_HardenAD.xml (<GPO ... Validation=`"Yes|No`">)." -ForegroundColor Yellow
+    return
+}
+
 <#
     FUNCTION: FORMAT-XML
     This function out an XML with a TAB indentation - requiered when you modify an XML.
@@ -93,7 +99,7 @@ for ($i = 0; $i -lt $GPOnodes.Count; $i++)
     $checkboxesID.add($GpobackpID,$GpoNode.BackupID)
     
     #.Add to CheckBoxes array
-    $checkboxesArray.Add("<CheckBox x:Name='$GpoBackpID' Content='$($GpoNode.Name)' IsChecked='$GpoEnabled' Grid.Row='$myLin' Grid.Column='$column' HorizontalAlignment='Left' VerticalAlignment='Center' Margin='5' ToolTip='Ask to the farting cat' />")
+    $checkboxesArray.Add("<CheckBox x:Name='$GpoBackpID' Content='$($GpoNode.Name)' IsChecked='$GpoEnabled' Grid.Row='$myLin' Grid.Column='$column' HorizontalAlignment='Left' VerticalAlignment='Center' Margin='5' ToolTip='' />")
 }
 
 #.XAML Data

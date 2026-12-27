@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScheduledTasks clsid="{CC63F200-7309-4ba0-B154-A71CD118DBCC}">
+	<TaskV2 clsid="{D8896631-B747-47a7-84A6-C155337F3BC8}" name="HardenAD\HAD_Set-SiloUserTier0" image="2" changed="2025-12-15 14:39:30" uid="{B623A894-7ED9-4926-B9AB-8D3C77C69463}" userContext="0" removePolicy="0">
+		<Properties action="U" name="HardenAD\HAD_Set-SiloUserTier0" runAs="NT AUTHORITY\System" logonType="S4U">
+			<Task version="1.2">
+				<RegistrationInfo>
+					<Author>HARDEN.AD</Author>
+					<Description>This script manage T0 Silo when a user is created or moved in the T0 users OU.</Description>
+				</RegistrationInfo>
+				<Principals>
+					<Principal id="Author">
+						<UserId>NT AUTHORITY\System</UserId>
+						<LogonType>S4U</LogonType>
+						<RunLevel>HighestAvailable</RunLevel>
+					</Principal>
+				</Principals>
+				<Settings>
+					<IdleSettings>
+						<Duration>PT5M</Duration>
+						<WaitTimeout>PT1H</WaitTimeout>
+						<StopOnIdleEnd>false</StopOnIdleEnd>
+						<RestartOnIdle>false</RestartOnIdle>
+					</IdleSettings>
+					<MultipleInstancesPolicy>Queue</MultipleInstancesPolicy>
+					<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+					<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+					<AllowHardTerminate>true</AllowHardTerminate>
+					<AllowStartOnDemand>false</AllowStartOnDemand>
+					<Enabled>true</Enabled>
+					<Hidden>false</Hidden>
+					<ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+					<Priority>7</Priority>
+				</Settings>
+				<Triggers>
+					<EventTrigger>
+						<Enabled>true</Enabled>
+						<Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="Security"&gt;&lt;Select Path="Security"&gt;*[System[(EventID=4720)]]&lt;/Select&gt;&lt;Select Path="Security"&gt;*[System[(EventID=5139)]] and *[EventData[Data[@Name='ObjectClass']='user']]&lt;/Select&gt;&lt;Select Path="Security"&gt;*[System[(EventID=4728 or EventID=4729 or EventID=4732 or EventID=4733 or EventID=4756 or EventID=4757)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+						<ValueQueries>
+							<Value name="EventID">Event/System/EventID</Value>
+							<Value name="NewDN">Event/EventData/Data[@Name='NewObjectDN']</Value>
+							<Value name="OldDN">Event/EventData/Data[@Name='OldObjectDN']</Value>
+							<Value name="TriggerUser">Event/EventData/Data[@Name='TargetUserName']</Value>
+							<Value name="MemberDN">Event/EventData/Data[@Name='MemberName']</Value>
+						</ValueQueries>
+					</EventTrigger>
+				</Triggers>
+				<Actions Context="Author">
+					<Exec>
+						<Command>pwsh.exe</Command>
+						<Arguments>-NoProfile -File "Set-SiloUserTier0.ps1" -EventID "$(EventID)" -UserName "$(TriggerUser)" -NewDN "$(NewDN)" -OldDN "$(OldDN)" -MemberDN "$(MemberDN)"</Arguments>
+						<WorkingDirectory>%windir%\HardenAD\ScheduledTasks\ManageSilo\</WorkingDirectory>
+					</Exec>
+				</Actions>
+			</Task>
+		</Properties>
+	</TaskV2>
+	<TaskV2 clsid="{D8896631-B747-47a7-84A6-C155337F3BC8}" name="HardenAD\HAD_Fix-SiloUserTier0" image="2" changed="2026-06-30 20:46:38" uid="{CAF5CE04-DCB2-4283-BF1A-A07A1873FF5C}" userContext="0" removePolicy="0">
+		<Properties action="U" name="HardenAD\HAD_Fix-SiloUserTier0" runAs="NT AUTHORITY\System" logonType="S4U">
+			<Task version="1.2">
+				<RegistrationInfo>
+					<Author>HARDEN.AD</Author>
+					<Description>Periodically reconciles the 'Silo_Tier0' membership with the 'UsersT0' OU to ensure strict security compliance.</Description>
+				</RegistrationInfo>
+				<Principals>
+					<Principal id="Author">
+						<UserId>NT AUTHORITY\System</UserId>
+						<LogonType>S4U</LogonType>
+						<RunLevel>HighestAvailable</RunLevel>
+					</Principal>
+				</Principals>
+				<Settings>
+					<IdleSettings>
+						<Duration>PT5M</Duration>
+						<WaitTimeout>PT1H</WaitTimeout>
+						<StopOnIdleEnd>false</StopOnIdleEnd>
+						<RestartOnIdle>false</RestartOnIdle>
+					</IdleSettings>
+					<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+					<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+					<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+					<AllowHardTerminate>false</AllowHardTerminate>
+					<AllowStartOnDemand>true</AllowStartOnDemand>
+					<Enabled>true</Enabled>
+					<Hidden>false</Hidden>
+					<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+					<Priority>7</Priority>
+				</Settings>
+				<Triggers>
+					<CalendarTrigger>
+						<StartBoundary>2026-08-23T23:00:00</StartBoundary>
+						<Enabled>true</Enabled>
+						<ScheduleByDay>
+							<DaysInterval>1</DaysInterval>
+						</ScheduleByDay>
+					</CalendarTrigger>
+				</Triggers>
+				<Actions Context="Author">
+					<Exec>
+						<Command>pwsh.exe</Command>
+						<Arguments>-NoProfile -File "Fix-SiloUserTier0.ps1"</Arguments>
+						<WorkingDirectory>%windir%\HardenAD\ScheduledTasks\ManageSilo\</WorkingDirectory>
+					</Exec>
+				</Actions>
+			</Task>
+		</Properties>
+		<Filters>
+			<FilterWmi bool="AND" not="0" query="SELECT * FROM Win32_ComputerSystem WHERE DomainRole = 5" nameSpace="Root\cimv2" property="" variableName=""/>
+		</Filters>
+	</TaskV2>
+	<TaskV2 clsid="{D8896631-B747-47a7-84A6-C155337F3BC8}" name="HardenAD\HAD_Set-SiloCmptTier0" image="2" changed="2026-06-30 20:46:53" uid="{3C07D75A-3A06-4FE4-BAF0-0386F934AEA7}" userContext="0" removePolicy="0">
+		<Properties action="U" name="HardenAD\HAD_Set-SiloCmptTier0" runAs="NT AUTHORITY\System" logonType="S4U">
+			<Task version="1.2">
+				<RegistrationInfo>
+					<Author>HARDEN.AD</Author>
+					<Description>This script manage T0 Silo when a computer is created or moved.</Description>
+				</RegistrationInfo>
+				<Principals>
+					<Principal id="Author">
+						<UserId>NT AUTHORITY\System</UserId>
+						<LogonType>S4U</LogonType>
+						<RunLevel>HighestAvailable</RunLevel>
+					</Principal>
+				</Principals>
+				<Settings>
+					<IdleSettings>
+						<Duration>PT5M</Duration>
+						<WaitTimeout>PT1H</WaitTimeout>
+						<StopOnIdleEnd>false</StopOnIdleEnd>
+						<RestartOnIdle>false</RestartOnIdle>
+					</IdleSettings>
+					<MultipleInstancesPolicy>Queue</MultipleInstancesPolicy>
+					<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+					<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+					<AllowHardTerminate>true</AllowHardTerminate>
+					<AllowStartOnDemand>false</AllowStartOnDemand>
+					<Enabled>true</Enabled>
+					<Hidden>false</Hidden>
+					<ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+					<Priority>7</Priority>
+				</Settings>
+				<Triggers>
+					<EventTrigger>
+						<Enabled>true</Enabled>
+						<Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="Security"&gt;&lt;Select Path="Security"&gt;*[System[(EventID=4741)]]&lt;/Select&gt;&lt;Select Path="Security"&gt;*[System[(EventID=5139)]] and *[EventData[Data[@Name='ObjectClass']='computer']]&lt;/Select&gt;&lt;Select Path="Security"&gt;*[System[(EventID=4728 or EventID=4729 or EventID=4732 or EventID=4733 or EventID=4756 or EventID=4757)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+						<ValueQueries>
+							<Value name="EventID">Event/System/EventID</Value>
+							<Value name="NewDN">Event/EventData/Data[@Name='NewObjectDN']</Value>
+							<Value name="OldDN">Event/EventData/Data[@Name='OldObjectDN']</Value>
+							<Value name="TriggerMachine">Event/EventData/Data[@Name='TargetUserName']</Value>
+							<Value name="MemberDN">Event/EventData/Data[@Name='MemberName']</Value>
+						</ValueQueries>
+					</EventTrigger>
+				</Triggers>
+				<Actions Context="Author">
+					<Exec>
+						<Command>pwsh.exe</Command>
+						<Arguments>-NoProfile -File "Set-SiloCmptTier0.ps1" -EventID "$(EventID)" -MachineName "$(TriggerMachine)" -NewDN "$(NewDN)" -OldDN "$(OldDN)" -MemberDN "$(MemberDN)"</Arguments>
+						<WorkingDirectory>%windir%\HardenAD\ScheduledTasks\ManageSilo\</WorkingDirectory>
+					</Exec>
+				</Actions>
+			</Task>
+		</Properties>
+	</TaskV2>
+	<TaskV2 clsid="{D8896631-B747-47a7-84A6-C155337F3BC8}" name="HardenAD\HAD_Fix-SiloCmptTier0" image="2" userContext="0" removePolicy="0" changed="2026-06-30 20:46:37" uid="{2BF449C3-3578-4264-81D2-421FDF69C277}">
+		<Properties action="U" name="HardenAD\HAD_Fix-SiloCmptTier0" runAs="NT AUTHORITY\System" logonType="S4U">
+			<Task version="1.2">
+				<RegistrationInfo>
+					<Author>HARDEN.AD</Author>
+					<Description>Periodically reconciles the 'Silo_Tier0' membership with the 'ComputerT0' OU to ensure strict security compliance.</Description>
+				</RegistrationInfo>
+				<Principals>
+					<Principal id="Author">
+						<UserId>NT AUTHORITY\System</UserId>
+						<LogonType>S4U</LogonType>
+						<RunLevel>HighestAvailable</RunLevel>
+					</Principal>
+				</Principals>
+				<Settings>
+					<IdleSettings>
+						<Duration>PT5M</Duration>
+						<WaitTimeout>PT1H</WaitTimeout>
+						<StopOnIdleEnd>false</StopOnIdleEnd>
+						<RestartOnIdle>false</RestartOnIdle>
+					</IdleSettings>
+					<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+					<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+					<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+					<AllowHardTerminate>false</AllowHardTerminate>
+					<AllowStartOnDemand>true</AllowStartOnDemand>
+					<Enabled>true</Enabled>
+					<Hidden>false</Hidden>
+					<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+					<Priority>7</Priority>
+				</Settings>
+				<Triggers>
+					<CalendarTrigger>
+						<StartBoundary>2026-08-23T23:00:00</StartBoundary>
+						<Enabled>true</Enabled>
+						<ScheduleByDay>
+							<DaysInterval>1</DaysInterval>
+						</ScheduleByDay>
+					</CalendarTrigger>
+				</Triggers>
+				<Actions Context="Author">
+					<Exec>
+						<Command>pwsh.exe</Command>
+						<Arguments>-NoProfile -File "Fix-SiloCmptTier0.ps1"</Arguments>
+						<WorkingDirectory>%windir%\HardenAD\ScheduledTasks\ManageSilo\</WorkingDirectory>
+					</Exec>
+				</Actions>
+			</Task>
+		</Properties>
+		<Filters>
+			<FilterWmi bool="AND" not="0" query="SELECT * FROM Win32_ComputerSystem WHERE DomainRole = 5" nameSpace="Root\cimv2" property="" variableName=""/>
+		</Filters>
+	</TaskV2>
+</ScheduledTasks>

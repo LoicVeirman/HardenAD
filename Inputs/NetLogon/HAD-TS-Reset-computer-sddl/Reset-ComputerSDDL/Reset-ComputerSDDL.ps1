@@ -22,6 +22,11 @@ Param(
     [String]
     $Computer
 )
+
+# HMAD, and what PowerShell Core does not have: hmadCompat.psm1 is copied next to this script by the GPO.
+if (-not (Get-Module -Name hmadCompat)) { Import-Module "$PSScriptRoot/hmadCompat.psm1" }
+$PSDefaultParameterValues = Use-HADLocalDC
+
 # Exit Code
 $Code = 0
 
@@ -82,12 +87,9 @@ $Array | foreach {
     Try   {
             # Define Target
             $TargetObject = Get-ADComputer $SamAccountName 
-            $AdsiTarget   = [adsi]"LDAP://$($TargetObject.DistinguishedName)"
  
             # Set new Owner
-            $NewOwner = New-Object System.Security.Principal.NTAccount($DAName)
-            $AdsiTarget.PSBase.ObjectSecurity.SetOwner($NewOwner)
-            $AdsiTarget.PSBase.CommitChanges()
+            Set-OADUCObjectOwner -Identity $TargetObject.DistinguishedName -Owner $DAName -ErrorAction Stop
 
             # Write to event log
             Write-EventLog -LogName Application -Source "HAD_TS_Reset-Computer-SDDL" -EntryType SuccessAudit -EventId 0 -Category 0 -Message "The computer '$Computer' owner has been refreshed to $DAName"
@@ -119,8 +121,7 @@ $Array | foreach {
     Else 
     {
         Try   {
-                $ADObj.nTSecurityDescriptor.SetSecurityDescriptorSddlForm( $DefaultSecurityDescriptor )
-                Set-ADObject -Identity $ADObj.DistinguishedName -Replace @{ nTSecurityDescriptor = $ADObj.nTSecurityDescriptor } -Confirm:$false
+                Reset-HADObjectSddl -Identity $ADObj.DistinguishedName -Sddl $DefaultSecurityDescriptor
                 
                 # Write to event log
                 Write-EventLog -LogName Application -Source "HAD_TS_Reset-Computer-SDDL" -EntryType SuccessAudit -EventId 0 -Category 0 -Message "The computer '$Computer' SDDL has been recycled to its default value."

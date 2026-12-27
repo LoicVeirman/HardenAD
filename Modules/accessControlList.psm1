@@ -70,15 +70,13 @@ Function Set-HardenACL {
         $InheritedObjects,
     
         [Parameter(Position = 7  , Mandatory = $false, HelpMessage = "To which type of object the acl will apply")]
-        [ValidateSet("", "group", "user", "computer", "contact", "member", "msFVE-RecoveryInformation")]
+        [ValidateSet("", "group", "user", "computer", "contact", "member", "msFVE-RecoveryInformation", "OU", "Bitlocker-Read-Right")]
         [string]
         $ObjectType,
         [Parameter(Position = 8, Mandatory = $false, HelpMessage = "Audit ACL")]
         [switch]
         $AuditSwitch
     )
-    #.Move location to AD to simplify AD manipulation
-    Push-Location AD:
     $Trustee = $Trustee.Trim()
     try {            
         if ($inheritedObjects -ne "" -and $Null -ne $inheritedObjects) {
@@ -89,6 +87,7 @@ Function Set-HardenACL {
                 "contact"  { $inheritanceguid = New-Object Guid 5cb41ed0-0e4c-11d0-a286-00aa003049e2 }
                 "member"   { $inheritanceguid = New-Object Guid bf9679c0-0de6-11d0-a285-00aa003049e2 }
                 "msFVE-RecoveryInformation"   { $inheritanceguid = New-Object Guid ea715d30-8f53-40d0-bd1e-6109186d782c }
+                "OU"       { $inheritanceguid = New-Object Guid bf967aa5-0de6-11d0-a285-00aa003049e2 }
             }
         }
         else {
@@ -103,6 +102,8 @@ Function Set-HardenACL {
                 "contact"  { $Objectguid = New-Object Guid 5cb41ed0-0e4c-11d0-a286-00aa003049e2 }
                 "member"   { $Objectguid = New-Object Guid bf9679c0-0de6-11d0-a285-00aa003049e2 }
                 "msFVE-RecoveryInformation"   { $Objectguid = New-Object Guid ea715d30-8f53-40d0-bd1e-6109186d782c }
+                "OU"       { $Objectguid = New-Object Guid bf967aa5-0de6-11d0-a285-00aa003049e2 }
+                "Bitlocker-Read-Right" { $Objectguid = New-Object Guid 29957031-da96-488b-bc4c-6823996290b8 }
             }
         }
         else {
@@ -110,56 +111,37 @@ Function Set-HardenACL {
         }
 
         if ($Trustee -eq "Authenticated Users" -or $Trustee -eq "Utilisateurs authentifiés") {
-            $SID = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-11")
+            $SID = "S-1-5-11"
         }
         elseif ($Trustee -eq "Domain Users" -or $Trustee -eq "Utilisateurs du domaine") {
             $domainSid = (Get-ADDomain).DomainSID.Value
-            $SID = New-Object System.Security.Principal.SecurityIdentifier("$domainSid-513")
+            $SID = "$domainSid-513"
         }
         else {
             try {
                 $group = Get-ADGroup $Trustee -ErrorAction Stop
-                $SID = New-Object System.Security.Principal.SecurityIdentifier($group.SID)
+                $SID = $group.SID
             }
             catch {
-                Write-Warning "Le groupe '$Trustee' est introuvable. L'ACE sera ignorée."
+                # The function runs inside a Start-Job: nothing written to the host is ever seen. The reason
+                # goes to the buffer, and the exception is rethrown so the caller counts the ACE as failed.
+                $script:dbgBuffer += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Trustee '$Trustee' not found - the ACE is skipped"
                 throw
             }
         }
         
-        $identity = [System.Security.Principal.IdentityReference] $SID
-        $adRights = [System.DirectoryServices.ActiveDirectoryRights] $right
-        $inheritanceType = [System.DirectoryServices.ActiveDirectorySecurityInheritance] $inheritance
+        Add-HADObjectPermission -Identity $TargetDN -Sid $SID -Right $Right -RightType $RightType -Inheritance $Inheritance -ObjectType $Objectguid -InheritedObjectType $inheritanceguid -Audit:$AuditSwitch
 
-        if ($AuditSwitch) {
-            $acl = Get-Acl ("AD:\" + $targetDN) -Audit
-
-            $type = [System.Security.AccessControl.AuditFlags] $rightType
-            $Parameters = $identity, $adRights, $type, $Objectguid, $inheritanceType, $inheritanceguid
-
-            $ace = New-Object System.DirectoryServices.ActiveDirectoryAuditRule($Parameters)
-            $acl.AddAuditRule($ace)
-        }
-        else {
-            $acl = Get-Acl ("AD:\" + $targetDN)
-            
-            $type = [System.Security.AccessControl.AccessControlType] $rightType
-            $Parameters = $identity, $adRights, $type, $Objectguid, $inheritanceType, $inheritanceguid
-            
-            $ace = New-Object System.DirectoryServices.ActiveDirectoryAccessRule($Parameters)
-            $acl.AddAccessRule($ace)
-        }
-
-        Set-Acl -AclObject $acl -Path ("AD:\" + ($targetDN)) -ErrorAction SilentlyContinue
-        
         $Result = $true
     }
     catch {
+        $ErrLine = $_.InvocationInfo.ScriptLineNumber
+        $ErrText = $_.InvocationInfo.Line
+        if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+        $script:dbgBuffer += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         $Result = $False
     }
 
-    #.Reset location 
-    Pop-Location
     #.Return result
     Return $Result
 
@@ -210,9 +192,13 @@ Function Push-DelegationModel {
         $xmlLoaded = $true
     }
     Catch {
+        $ErrLine = $_.InvocationInfo.ScriptLineNumber
+        $ErrText = $_.InvocationInfo.Line
+        if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! FAILED loading xml skeleton file "
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         $xmlLoaded = $false
-    }    
+    }
 
     ## If xml loaded, begining check and create...
     if ($xmlLoaded) {
@@ -228,12 +214,16 @@ Function Push-DelegationModel {
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> is windows 2008/R2.......: True"
         
             Try { 
-                Import-Module ActiveDirectory
+                Import-Module HMAD
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
             } 
             Catch {
                 $noError = $false
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module." 
+                $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                $ErrText = $_.InvocationInfo.Line
+                if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> variable noError.........: $noError"
             }
         }
@@ -251,15 +241,23 @@ Function Push-DelegationModel {
             ## Getting specified schema for ACL
             $xmlData = $xmlSkeleton.settings.DelegationACEs.ACL
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> .........................: xml data loaded (" + $xmlData.count + " ACL(s))"
-            
+
+            ## Both loops feed the same failure counter, so the verdict is computed once, after them, against
+            ## the real total. $xmlData is reassigned for the SDDL loop: its count cannot serve as the yardstick.
+            $ErrIdx   = 0
+            $AceTotal = @($xmlSkeleton.settings.DelegationACEs.ACL).Count + @($xmlSkeleton.settings.DelegationACEs.SDDL).Count
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> .........................: $AceTotal ACE to process (ACL + SDDL)"
+
             ## if we got data, begining creation loop
             if ($xmlData) {
-                #-Failing Creation index
-                $ErrIdx = 0
-                
+
                 #.Begin object creation loop
                 foreach ($HADacl in $xmlData) {
                     $result = $false
+                    #.Set-HardenACL writes its own diagnosis here: a called function cannot reach the local
+                    # variables of its caller. The buffer is emptied right after the call, which keeps the
+                    # journal in chronological order.
+                    $script:dbgBuffer = @()
                     try {
                         Switch ($HADacl.InheritedObjects) {
                             "" {
@@ -309,9 +307,11 @@ Function Push-DelegationModel {
                     catch {
 
                         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! !!! FATAL ACL ERROR on Trustee '$($HADacl.Trustee)'"
-                        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Exception: $($_.Exception.Message.Trim())"
+                        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message.Trim())"
                         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Script will continue with the next ACL."
                     }
+                    #.Collect what Set-HardenACL reported before stating the outcome of this ACE.
+                    $dbgMess += $script:dbgBuffer
                     if ($result) {
                         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> +++ ACL added: TargetDN= " + ($HADacl.TargetDN -replace "RootDN", $DomainRootDN)
                         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "--->                 Trustee= " + $HADacl.Trustee
@@ -335,10 +335,7 @@ Function Push-DelegationModel {
 
             }
             else {
-        
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Warning: xmlData is empty!"
-                $result = 1
-                $ResMess = "No Data to deal with"
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Warning: no ACL declared in the configuration file"
             }
 
             ## Getting specified schema for SDDL
@@ -349,8 +346,21 @@ Function Push-DelegationModel {
             if ($xmlData) {
                 #.Begin object creation loop
                 foreach ($HADacl in $xmlData) {
-                    # Custom Rights
-                    $result = Set-HardenSDDL -TargetDN ($HADacl.TargetDN -replace "RootDN", $DomainRootDN) -Trustee $HADacl.Trustee -CustomAccessRule $HADacl.CustomAccessRule
+                    $result = $false
+                    $script:dbgBuffer = @()
+                    #.The loop carries its own error handler: an exception escaping here would end the task and
+                    # the ACLs already applied would never be accounted for.
+                    try {
+                        # Custom Rights
+                        $result = Set-HardenSDDL -TargetDN ($HADacl.TargetDN -replace "RootDN", $DomainRootDN) -Trustee $HADacl.Trustee -CustomAccessRule $HADacl.CustomAccessRule
+                    }
+                    catch {
+                        $result = $false
+                        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! FATAL SDDL ERROR on Trustee '$($HADacl.Trustee)'"
+                        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $($_.InvocationInfo.ScriptLineNumber) [$(([string]$_.InvocationInfo.Line).Trim())] - $($_.Exception.GetType().FullName): $($_.Exception.Message.Trim())"
+                        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Script will continue with the next custom rule."
+                    }
+                    $dbgMess += $script:dbgBuffer
 
                     if ($result) {
                             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> +++ Cus. Rule: TargetDN= " + $HADacl.TargetDN
@@ -359,36 +369,36 @@ Function Push-DelegationModel {
                         }
                     Else {
                             $ErrIdx++
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> !!! Cus. Rule addition failed!"
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> !!! Cus. Rule: TargetDN= " + $HADacl.TargetDN
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "--->                 Trustee= " + $HADacl.Trustee
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "--->                   Right= " + $HADacl.CustomAccessRule
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Cus. Rule addition failed!"
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Cus. Rule: TargetDN= " + $HADacl.TargetDN
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---!                 Trustee= " + $HADacl.Trustee
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---!                   Right= " + $HADacl.CustomAccessRule
                         }
                 }
-              
-
-                #-Success: no issue
-                if ($ErrIdx -eq 0) { 
-                    $result = 0 
-                    $ResMess = "no error"
-                }
-                #-Warning: some were not created and generate an error
-                if ($ErrIdx -gt 0 -and $ErrIdx -lt $xmlData.count) { 
-                    $result = 1
-                    $ResMess = "$ErrIdx out of " + $xmlData.count + " failed"
-                }
-                #-Error: none were created!
-                if ($ErrIdx -ge $xmlData.count) { 
-                    $result = 2
-                    $ResMess = "error when creating ACEs!"
-                }
-
             }
             else {
-        
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Warning: xmlData is empty!"
-                $result = 1
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Warning: no SDDL declared in the configuration file"
+            }
+
+            ## The verdict is computed once, after both loops, against the real number of ACE to process.
+            ## A single failed ACE is a warning: it is the message, not the return code, that tells how many.
+            ## Only a run where nothing at all could be applied deserves a failure.
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Decision Metrics: $ErrIdx failure(s) out of $AceTotal ACE"
+            if ($AceTotal -eq 0) {
+                $result  = 1
                 $ResMess = "No Data to deal with"
+            }
+            elseif ($ErrIdx -eq 0) {
+                $result  = 0
+                $ResMess = "no error"
+            }
+            elseif ($ErrIdx -ge $AceTotal) {
+                $result  = 2
+                $ResMess = "no ACE could be applied ($ErrIdx out of $AceTotal)"
+            }
+            else {
+                $result  = 1
+                $ResMess = "$ErrIdx out of $AceTotal ACE failed"
             }
         }
         else {
@@ -404,15 +414,15 @@ Function Push-DelegationModel {
     if (Test-Path .\Logs\Debug\$DbgFile) {
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
         if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*")) {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8 
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
     }
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| STOP  ROTATIVE  LOG "
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
@@ -480,6 +490,12 @@ function New-ADDExtendedRightMap
     }
     $extendedrightsmap = @{ }
     Get-ADObject @ExtendedMapParams | ForEach-Object { $extendedrightsmap[$_.displayName] = [System.GUID]$_.rightsGuid }
+    # Samba does not name these rights as Microsoft does. Their GUID is the same.
+    @{
+        'Reset Password'                            = '00299570-246d-11d0-a768-00aa006e0529'
+        'Validated write to DNS host name'          = '72e39547-7b18-11d1-adef-00c04fd8d5cd'
+        'Validated write to service principal name' = 'f3a64788-5306-11d1-a9c5-0000f80367c1'
+    }.GetEnumerator() | Where-Object { -not $extendedrightsmap.ContainsKey($_.Key) } | ForEach-Object { $extendedrightsmap[$_.Key] = [System.GUID]$_.Value }
     return $extendedrightsmap
 }
 
@@ -531,47 +547,45 @@ Function Set-HardenSDDL {
         $CustomAccessRule
     )   
 
-    #.Guid mappings
-    $GuidMap = New-ADDGuidMap
-    $ExtendedRight = New-ADDExtendedRightMap
-
-    #.Getting the TargetDN's ACL 
-    $acl = Get-Acl -Path "AD:\$TargetDN" 
-
-    Switch ($CustomAccessRule)
-    {
-        "Computer_DomJoin"
-        {
-            #.Convert Trustee to NT Account.
-            $TrusteeSID = (Get-ADGroup $Trustee).SID
- 
-            #.Read all properties
-            $Acee = New-Object DirectoryServices.ActiveDirectoryAccessRule $TrusteeSID, "ReadProperty,WriteProperty, GenericExecute", "Allow", $([GUID]::Empty), "All", $([GUID]::Empty)
-            $acl.AddAccessRule($Acee)
-            
-            #.Reset password
-            $Acee = New-Object DirectoryServices.ActiveDirectoryAccessRule $TrusteeSID, "ExtendedRight", "Allow", $ExtendedRight["reset password"], "Descendents", $GuidMap["computer"]
-            $acl.AddAccessRule($Acee)
-
-            #.Write DNS HostName
-            $Acee = New-Object DirectoryServices.ActiveDirectoryAccessRule $TrusteeSID, "ExtendedRight", "Allow", $ExtendedRight["Validated write to DNS host name"], "Descendents", $GuidMap["computer"]
-            $acl.AddAccessRule($Acee)
-
-            #.Write SPN
-            $Acee = New-Object DirectoryServices.ActiveDirectoryAccessRule $TrusteeSID, "ExtendedRight", "Allow", $ExtendedRight["Validated write to service principal name"], "Descendents", $GuidMap["computer"]
-            $acl.AddAccessRule($Acee)
-
-            #.Write Account Restriction
-            $Acee = New-Object DirectoryServices.ActiveDirectoryAccessRule $TrusteeSID, "ExtendedRight", "Allow", $ExtendedRight["Account Restrictions"], "Descendents", $GuidMap["computer"]
-            $acl.AddAccessRule($Acee)
-        }
-    }    
-
+    # Everything below is inside the Try: the guid mappings, the ACL read and the trustee resolution can all
+    # raise, and an exception escaping this function would end the whole task - the caller would lose the
+    # count of the ACLs already applied.
     try {
-        $null = Set-ACL -Path "AD:\$TargetDN" -AclObject $acl -ErrorAction STOP
+        #.Guid mappings
+        $GuidMap = New-ADDGuidMap
+        $ExtendedRight = New-ADDExtendedRightMap
+
+        Switch ($CustomAccessRule)
+        {
+            "Computer_DomJoin"
+            {
+                #.Convert Trustee to NT Account.
+                $TrusteeSID = (Get-ADGroup $Trustee -ErrorAction Stop).SID
+
+                #.Read all properties
+                Add-HADObjectPermission -Identity $TargetDN -Sid $TrusteeSID -Right "ReadProperty,WriteProperty, GenericExecute" -RightType "Allow" -Inheritance "All"
+
+                #.Reset password
+                Add-HADObjectPermission -Identity $TargetDN -Sid $TrusteeSID -Right "ExtendedRight" -RightType "Allow" -Inheritance "Descendents" -ObjectType $ExtendedRight["reset password"] -InheritedObjectType $GuidMap["computer"]
+
+                #.Write DNS HostName
+                Add-HADObjectPermission -Identity $TargetDN -Sid $TrusteeSID -Right "ExtendedRight" -RightType "Allow" -Inheritance "Descendents" -ObjectType $ExtendedRight["Validated write to DNS host name"] -InheritedObjectType $GuidMap["computer"]
+
+                #.Write SPN
+                Add-HADObjectPermission -Identity $TargetDN -Sid $TrusteeSID -Right "ExtendedRight" -RightType "Allow" -Inheritance "Descendents" -ObjectType $ExtendedRight["Validated write to service principal name"] -InheritedObjectType $GuidMap["computer"]
+
+                #.Write Account Restriction
+                Add-HADObjectPermission -Identity $TargetDN -Sid $TrusteeSID -Right "ExtendedRight" -RightType "Allow" -Inheritance "Descendents" -ObjectType $ExtendedRight["Account Restrictions"] -InheritedObjectType $GuidMap["computer"]
+            }
+        }
+
         $Result = $true
     }
     catch {
+        $ErrLine = $_.InvocationInfo.ScriptLineNumber
+        $ErrText = $_.InvocationInfo.Line
+        if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+        $script:dbgBuffer += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         $Result = $false
     }
 

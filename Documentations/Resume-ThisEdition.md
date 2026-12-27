@@ -1,4 +1,5 @@
 ﻿# HARDEN AD CHANGE LOG  
+> This file describes version 2.9.9. For version 2.10, see the [changelog](/Changelog.md).  
  
 File updated on 2025-08-31 [12:30:10]  
  

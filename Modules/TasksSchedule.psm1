@@ -52,29 +52,36 @@ Function Set-TSLocalAdminGroups
             $void = & $zeScript -UpdateConfig -xmlSourcePath .\Configs\TasksSequence_HardenAD.xml
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- --- The script has be run. The file is now generated."
             $Result = 0
+            $ResMess = "configuration-custom.xml generated from the TasksSequence tokens"
         } Catch {
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- !!! Error: failed to generate the dynamic configuration file!"
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $ResMess = "Failed to generate the dynamic configuration file - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Error: failed to generate the dynamic configuration file!"
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
             $Result = 2
         }
     } Else {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- !!! Error: the script Set-LocalAdminGroups.ps1 is not present!"
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Error: the script Set-LocalAdminGroups.ps1 is not present!"
         $Result = 2
+        $ResMess = "Set-LocalAdminGroups.ps1 not found at $zeScript"
     }
     ## Exit
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> function return RESULT: $Result"
-    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "=== | INIT  ROTATIVE  LOG "
+    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| INIT  ROTATIVE  LOG "
     if (Test-Path .\Logs\Debug\$DbgFile) {
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
         if (((Get-WMIObject win32_operatingsystem).name -notlike "*2008*")) {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8 
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
     }
-    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "=== | STOP  ROTATIVE  LOG "
+    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| STOP  ROTATIVE  LOG "
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }

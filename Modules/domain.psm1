@@ -48,10 +48,14 @@ Function Set-msDSMachineAccountQuota
     if ((Get-WMIObject win32_operatingsystem).name -like "*2008*")
     {
         Try { 
-            Import-Module ActiveDirectory
+            Import-Module HMAD
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
         } Catch {
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."   
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         }
     }
     ## Setting the new value
@@ -59,11 +63,17 @@ Function Set-msDSMachineAccountQuota
             Start-Sleep -Milliseconds 50
             Set-ADDomain -Identity (Get-ADDomain) -Replace @{"ms-DS-MachineAccountQuota"="$newValue"}
             $result = 0
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> msDSmachineAccountQuota has been set to $newValue"    
+            $ResMess = "ms-DS-MachineAccountQuota set to $newValue"
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> msDSmachineAccountQuota has been set to $newValue"
           }
     Catch {
             $result = 2
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR: msDSmachineAccountQuota cloud not be set to $newValue!"    
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $ResMess = "Could not set ms-DS-MachineAccountQuota to $newValue - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR: msDSmachineAccountQuota cloud not be set to $newValue!"
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
           }
 
     ## Checking the new value.
@@ -74,8 +84,9 @@ Function Set-msDSMachineAccountQuota
         { 
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> msDSmachineAccountQuota has been verified successfully and the current value is $checkedValue"    
         } else {
-            $result = 1 
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR: msDSmachineAccountQuota was not verified properly, the value is not $newValue but $checkedValue"    
+            $result = 1
+            $ResMess = "ms-DS-MachineAccountQuota reads $checkedValue instead of $newValue"
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR: msDSmachineAccountQuota was not verified properly, the value is not $newValue but $checkedValue"
         }
     }
 
@@ -84,19 +95,20 @@ Function Set-msDSMachineAccountQuota
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| INIT  ROTATIVE  LOG "
     if (Test-Path .\Logs\Debug\$DbgFile)
     {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept"
+        if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*"))
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
     }
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| STOP  ROTATIVE  LOG "
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
-    return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $null ; TaskExeLog = $null })
+    return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
 
 ##################################################################
@@ -141,10 +153,14 @@ Function Set-ADRecycleBin
     if ((Get-WMIObject win32_operatingsystem).name -like "*2008*")
     {
         Try { 
-            Import-Module ActiveDirectory
+            Import-Module HMAD
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
         } Catch {
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."   
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         }
     }
     ## Test Options current settings
@@ -152,6 +168,7 @@ Function Set-ADRecycleBin
     {
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Active Directory Recycle Bin is already enabled"
         $result = 0
+        $ResMess = "Active Directory Recycle Bin was already enabled"
     }
     else
     {
@@ -163,13 +180,18 @@ Function Set-ADRecycleBin
 
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Enable-ADOptionalFeature 'Recycle Bin Feature' -Scope ForestOrConfigurationSet -Target " + (Get-ADForest).Name + ' -WarningAction SilentlyContinue -Confirm:$false'
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Active Directory Recycle Bin is enabled"
-            
+
             $result = 0
+            $ResMess = "Active Directory Recycle Bin enabled"
         }
-        catch 
+        catch
         {
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $ResMess = "Could not enable the Active Directory Recycle Bin - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Error while configuring the active directory Recycle Bin"
-            
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
             $result = 2
         }
 
@@ -180,28 +202,30 @@ Function Set-ADRecycleBin
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> The active directory Recycle Bin is enabled as expected."
             } else {
                 $result = 2
+                $ResMess = "The Active Directory Recycle Bin has not the expected status after being enabled"
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Error: the active directory Recycle Bin has not the expected status!"
             }
-        }    
+        }
     }    
     ## Exit
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> function return RESULT: $Result"
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| INIT  ROTATIVE  LOG "
     if (Test-Path .\Logs\Debug\$DbgFile)
     {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept"
+        if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*"))
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
     }
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| STOP  ROTATIVE  LOG "
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
-    return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $null ; TaskExeLog = $null })
+    return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
 
 ##################################################################
@@ -252,10 +276,14 @@ Function Set-SiteLinkNotify
     if ((Get-WMIObject win32_operatingsystem).name -like "*2008*")
     {
         Try { 
-            Import-Module ActiveDirectory
+            Import-Module HMAD
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
         } Catch {
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."   
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         }
     }
 
@@ -284,7 +312,11 @@ Function Set-SiteLinkNotify
                 }
                 Catch
                 {
+                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                    $ErrText = $_.InvocationInfo.Line
+                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Urgent Replication failed to be enabled with value 1 for " + $RepSiteLink.Name
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     $Result = 2
                 }
             }
@@ -311,10 +343,11 @@ Function Set-SiteLinkNotify
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| INIT  ROTATIVE  LOG "
     if (Test-Path .\Logs\Debug\$DbgFile)
     {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept"
+        if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*"))
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
 
     }
@@ -322,7 +355,7 @@ Function Set-SiteLinkNotify
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
@@ -382,10 +415,14 @@ Function Set-DefaultObjectLocation
     if ((Get-WMIObject win32_operatingsystem).name -like "*2008*")
     {
         Try { 
-            Import-Module ActiveDirectory
+            Import-Module HMAD
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
         } Catch {
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."   
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         }
     }
     ## dynamic OU path rewriting
@@ -398,30 +435,43 @@ Function Set-DefaultObjectLocation
                         ## User
                         Try {
                             $null = redirusr $OUPath2
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> REDIRUSR $OUPath2 (success)" 
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> REDIRUSR $OUPath2 (success)"
                             $result = 0
+                            $ResMess = "default user location set to $OUPath2"
                         }
                         Catch {
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! REDIRUSR $OUPath2 (failure)" 
+                            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                            $ErrText = $_.InvocationInfo.Line
+                            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! REDIRUSR $OUPath2 (failure)"
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                             $result = 2
+                            $ResMess = "REDIRUSR failed on $OUPath2 - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                         }
                    }
         "Computer" {
                         ##Computer
                         Try {
                             $null = redircmp $OUPath2
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> REDIRUSR $OUPath2 (success)" 
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> REDIRCMP $OUPath2 (success)"
                             $result = 0
+                            $ResMess = "default computer location set to $OUPath2"
                         }
                         Catch {
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! REDIRUSR $OUPath2 (failure)" 
+                            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                            $ErrText = $_.InvocationInfo.Line
+                            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! REDIRCMP $OUPath2 (failure)"
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                             $result = 2
+                            $ResMess = "REDIRCMP failed on $OUPath2 - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                         }
                    }
         Default    {
                         ## Bad input !
                         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! ObjectClass is unknown."
                         $result = 2
+                        $ResMess = "unknown ObjectClass '$ObjectType': expected User or Computer"
                    }
     }
     
@@ -433,8 +483,8 @@ Function Set-DefaultObjectLocation
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
         if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*"))
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
 
     }
@@ -442,7 +492,7 @@ Function Set-DefaultObjectLocation
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
@@ -479,18 +529,49 @@ Function Set-ADFunctionalLevel
         $TargetScope,
 
         [Parameter(mandatory=$true,position=1)]
-        [ValidateSet("2008R2","2012","2012R2","2016","Last")]
+        [ValidateSet("2008","2008R2","2012","2012R2","2016","2025","Last")]
         [String]
         $TargetLevel
     )
 
-    ## TargetLevel and OS Version
-    $OSlevelAndVersion = @{
-        '2008'  ='6.0'
-        '2008R2'='6.1'
-        '2012'  ='6.2'
-        '2012R2'='6.3'
-        '2016'  ='10.0*'
+    ## Highest functional level a Domain Controller can carry, indexed on its build number.
+    ## The build is the only discriminating part: Windows reports 10.0 as major.minor since 2016, so
+    ## 2016, 2019, 2022 and 2025 cannot be told apart otherwise. Windows Server 2019 and 2022 carry no
+    ## functional level of their own - the level that follows 2016 is 2025.
+    ## Entries are sorted by descending build: the first one a DC satisfies is its ceiling.
+    $OSbuildAndLevel = @(
+        @{ MinBuild = 26100 ; Level = '2025'   }
+        @{ MinBuild = 14393 ; Level = '2016'   }
+        @{ MinBuild =  9600 ; Level = '2012R2' }
+        @{ MinBuild =  9200 ; Level = '2012'   }
+        @{ MinBuild =  7600 ; Level = '2008R2' }
+        @{ MinBuild =  6001 ; Level = '2008'   }
+    )
+
+    ## The level actually aimed at. The parameter keeps what the caller asked for: a level computed here
+    ## is never assigned back to it, because a ValidateSet is re-evaluated on every assignment and would
+    ## throw on any value the list does not carry.
+    $ResolvedLevel = $null
+
+    ## Reads the build out of an OperatingSystemVersion string, "10.0 (26100)" or "10.0.26100".
+    Function Get-DcBuildNumber {
+        Param([String]$VersionString)
+        if ([String]::IsNullOrWhiteSpace($VersionString)) { return $null }
+        $BuildMatch = [regex]::Match($VersionString, '(\d{4,})')
+        if ($BuildMatch.Success) { return [int]$BuildMatch.Groups[1].Value }
+        return $null
+    }
+
+    ## Turns a level label such as "2016" into the matching enumeration member, using the type of the value
+    ## the directory returned. Going through the instance avoids a type literal, which only resolves once
+    ## the ActiveDirectory module is loaded in the session. Returns $null when the installed module does
+    ## not know that level, which is how an RSAT too old to express the target is detected.
+    Function Resolve-FunctionalMode {
+        Param($CurrentMode, [String]$Level, [String]$Scope)
+        $ModeName = "Windows" + $Level + $Scope
+        $ModeType = $CurrentMode.GetType()
+        if ([Enum]::GetNames($ModeType) -notcontains $ModeName) { return $null }
+        return [Enum]::Parse($ModeType, $ModeName)
     }
 
 
@@ -512,10 +593,14 @@ Function Set-ADFunctionalLevel
     if ((Get-WMIObject win32_operatingsystem).name -like "*2008*")
     {
         Try { 
-            Import-Module ActiveDirectory
+            Import-Module HMAD
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
         } Catch {
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."   
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         }
     }
 
@@ -524,41 +609,56 @@ Function Set-ADFunctionalLevel
     If($TargetScope -like "Domain") {
         try {
             $DomainObj = Get-ADDomain
-            $CurrentDomainLevel = $DomainObj.DomainMode
+            $CurrentDomainLevel = [HardenAD.DomainMode]$DomainObj.DomainMode
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Current Level : $CurrentDomainLevel" 
 
             # Skip Upgrade from 2000 or 2003 as it may need specific manual actions
             If (($CurrentDomainLevel -like "Windows2000Domain") -or ($CurrentDomainLevel -like "Windows2003Domain") -or (($CurrentDomainLevel -like "Windows2003InterimDomain"))) {
                 $blnPreRequisitesOK = $false
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Upgrade from current Domain level is not supported by this script"  
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Upgrade from current Domain level is not supported by this script"
             }
         }
         catch {
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Some issue occured when getting domain / DC Info : $($_.Exception.Message)" 
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Could not read the domain at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
             $blnPreRequisitesOK = $false
         }
 
         If($blnPreRequisitesOK) {
             # Check OS of all DCs of the current domain 
-            [array]$AllDomainControllers = Get-ADDomainController -Filter * | Select-Object Name,HostName,OperatingSystem,OperatingSystemVersion
-            $intLowestOSVersion = 9999
+            [array]$AllDomainControllers = Get-ADDomainController -Filter * | Select-Object Name,HostName,OperatingSystem,OperatingSystemVersion,NTDSSettingsObjectDN
+            $intLowestBuild = $null
+            $TargetEntry = $OSbuildAndLevel | Where-Object { $_.Level -eq $TargetLevel }
             $AllDomainControllers | ForEach-Object {
                 $DCName = $_.HostName
                 $OSversion = $_.OperatingSystemVersion
-                $intOSVersion = [int]($OSversion.Substring(0,$OSversion.IndexOf(".")+2).Replace(".",""))
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> DC: $DCName | OS: $OSversion | intVersion: $intOSVersion"
-                If($TargetLevel -like "Last") {
-                    If($intOSVersion -lt $intLowestOSVersion) {
-                        $intLowestOSVersion = $intOSVersion
-                        $LowestOSVersion = $OSversion
-                        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> LowestOSVersion: $LowestOSVersion"
-                    }
-                } 
+                If(-not $OSversion) { $OSversion = Get-HADDCVersion -NTDSSettingsObjectDN $_.NTDSSettingsObjectDN }
+                $intBuild = Get-DcBuildNumber -VersionString $OSversion
+                If($null -eq $intBuild) {
+                    # OperatingSystemVersion is empty or unreadable: the ceiling of this DC is unknown, and
+                    # guessing it could raise the domain above what it supports.
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! No build number could be read for '$DCName' (OperatingSystemVersion = '$OSversion')"
+                    $blnPreRequisitesOK = $false
+                }
                 Else {
-                    $intTargetOSVersion = [int](($OSlevelAndVersion[$TargetLevel]).Substring(0,($OSlevelAndVersion[$TargetLevel]).IndexOf(".")+2).Replace(".",""))
-                    If($intOSVersion -lt $intTargetOSVersion) { 
-                        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OperatingSystem of '$DCName' is '$($_.OperatingSystem)', which is too low for target Domain Level ($($OSlevelAndVersion[$TargetLevel]))" 
-                        $blnPreRequisitesOK = $false
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> DC: $DCName | OS: $OSversion | build: $intBuild"
+                    If($TargetLevel -like "Last") {
+                        If($null -eq $intLowestBuild -or $intBuild -lt $intLowestBuild) {
+                            $intLowestBuild = $intBuild
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Lowest build so far: $intLowestBuild"
+                        }
+                    }
+                    Else {
+                        If($null -eq $TargetEntry) {
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Target Domain Level '$TargetLevel' is not a level this function knows"
+                            $blnPreRequisitesOK = $false
+                        }
+                        ElseIf($intBuild -lt $TargetEntry.MinBuild) {
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OperatingSystem of '$DCName' is '$($_.OperatingSystem)' (build $intBuild), which is too low for target Domain Level $TargetLevel (build $($TargetEntry.MinBuild) required)"
+                            $blnPreRequisitesOK = $false
+                        }
                     }
                 }
             }
@@ -579,13 +679,24 @@ Function Set-ADFunctionalLevel
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Current DomainController is not PDCEmulator"  
             }
 
-            # If TargetLevel is Last, set it to the lowest OS found amongst Domain Controllers
+            # If TargetLevel is Last, resolve it to the highest level the oldest Domain Controller carries
             If($TargetLevel -like "Last") {
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> TargetLevel is Last -> Set to LowestOSVersion ($LowestOSVersion)"
-                $LowestOSVersion = $LowestOSVersion.Substring(0,$LowestOSVersion.IndexOf(".")+2) + "*"
-                $TargetLevel = ($OSlevelAndVersion.GetEnumerator() | Where-Object {$_.Value -like $LowestOSVersion}).Name
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Set Target Level to $TargetLevel (Lowest OS found is $LowestOSVersion)" 
-
+                foreach ($OSentry in $OSbuildAndLevel) {
+                    If($null -ne $intLowestBuild -and $intLowestBuild -ge $OSentry.MinBuild) {
+                        $ResolvedLevel = $OSentry.Level
+                        break
+                    }
+                }
+                If($null -eq $ResolvedLevel) {
+                    $blnPreRequisitesOK = $false
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! No functional level matches the lowest Domain Controller build ($intLowestBuild)"
+                }
+                Else {
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> TargetLevel is Last -> resolved to $ResolvedLevel (lowest DC build is $intLowestBuild)"
+                }
+            }
+            Else {
+                $ResolvedLevel = $TargetLevel
             }
 
         }
@@ -595,43 +706,61 @@ Function Set-ADFunctionalLevel
         # check PreRequisites for Forest Functional Update
         try {
             $ForestObj = Get-ADForest
-            $CurrentForestLevel = $ForestObj.ForestMode
+            $CurrentForestLevel = [HardenAD.ForestMode]$ForestObj.ForestMode
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Current Forest Functional Level : $CurrentForestLevel " 
 
             # Skip Upgrade from 2000 or 2003 as it may need specific manual actions
             If (($CurrentForestLevel -like "Windows2000Forest") -or ($CurrentForestLevel -like "Windows2003Forest") -or (($CurrentForestLevel -like "Windows2003InterimForest"))) {
                 $blnPreRequisitesOK = $false
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Upgrade from current Forest level is not supported by this script"  
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Upgrade from current Forest level is not supported by this script"
             }
         }
         catch {
-            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Some issue occured when getting domain / DC Info : $($_.Exception.Message)" 
+            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+            $ErrText = $_.InvocationInfo.Line
+            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Could not read the forest at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
             $blnPreRequisitesOK = $false
-        }   
+        }
 
         If($blnPreRequisitesOK) {
             # Check DFL of all domains of the Forest
             # If Target is 'Last' we get the lowest DFL to have the possible target. Otherwise we check if all DFL are equal or above FFL target
-            $LowestFL = "2099"
+            # Levels are ordered on msDS-Behavior-Version, the integer the enumeration carries and the
+            # directory itself uses. Comparing the labels would be a string comparison.
+            $LowestDflValue = $null
+            $LowestDflLevel = $null
+            $TargetForestMode = Resolve-FunctionalMode -CurrentMode $CurrentForestLevel -Level $TargetLevel -Scope 'Forest'
             foreach ($DomainDns in $ForestObj.Domains) {
                 Try {
-                    $DflLabel = [string](Get-ADDomain $DomainDns).DomainMode
-                    $DflShort = ($DflLabel.Replace("Windows","")).Replace("Domain","")
-                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Domain $DomainDns : DFL = $DflLabel ($DflShort)" 
+                    $DflMode  = [HardenAD.DomainMode](Get-ADDomain $DomainDns).DomainMode
+                    $DflValue = [int]$DflMode
+                    $DflShort = (([string]$DflMode).Replace("Windows","")).Replace("Domain","")
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Domain $DomainDns : DFL = $DflMode ($DflShort, behavior version $DflValue)"
                     If($TargetLevel -like "Last") {
-                        If($DflShort -lt $LowestFL) {$LowestFL = $DflShort}
-                    } 
+                        If($null -eq $LowestDflValue -or $DflValue -lt $LowestDflValue) {
+                            $LowestDflValue = $DflValue
+                            $LowestDflLevel = $DflShort
+                        }
+                    }
                     Else {
-                        If($DflShort -lt $TargetLevel) { 
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Domain Functional Lever of '$DomainDns' is '$DflLabel', which is too low for target Forest Level" 
+                        If($null -eq $TargetForestMode) {
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! The installed ActiveDirectory module does not know the Forest level '$TargetLevel'"
+                            $blnPreRequisitesOK = $false
+                        }
+                        ElseIf($DflValue -lt [int]$TargetForestMode) {
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Domain Functional Level of '$DomainDns' is '$DflMode', which is too low for target Forest Level $TargetLevel"
                             $blnPreRequisitesOK = $false
                         }
                     }
                 }
                 catch {
-                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Some issue occured when getting domain $DomainDns" 
+                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                    $ErrText = $_.InvocationInfo.Line
+                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Could not read domain $DomainDns at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     $blnPreRequisitesOK = $false
-                }     
+                }
             }
 
             # Check Current DC FSMO
@@ -645,24 +774,44 @@ Function Set-ADFunctionalLevel
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Current DomainController is not in the root domain"           
             }
 
-            # set Target Level if parameter is Last 
-            If($TargetLevel -like "Last") { $TargetLevel = $LowestFL}
+            # set the level to reach if parameter is Last: a forest cannot go above its lowest domain
+            If($TargetLevel -like "Last") {
+                $ResolvedLevel = $LowestDflLevel
+                If($null -eq $ResolvedLevel) {
+                    $blnPreRequisitesOK = $false
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! No Domain Functional Level could be read from the forest"
+                }
+                Else {
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> TargetLevel is Last -> resolved to $ResolvedLevel (lowest DFL of the forest)"
+                }
+            }
+            Else {
+                $ResolvedLevel = $TargetLevel
+            }
         }
 
     }
 
     # Process Upgrade
     If($blnPreRequisitesOK) {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> All PreRequisites OK : Upgrade $TargetScope to $TargetLevel Functional Level"
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> All PreRequisites OK : Upgrade $TargetScope to $ResolvedLevel Functional Level"
 
         If($TargetScope -like "Domain") {
-            $TargetMode = "Windows" + $TargetLevel + "Domain"
+            $TargetMode = Resolve-FunctionalMode -CurrentMode $CurrentDomainLevel -Level $ResolvedLevel -Scope 'Domain'
 
-            If($TargetMode -like $CurrentDomainLevel) {
-                # Skip operation if Target = Current   
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> IGNORED : DFL is already at $TargetMode (no change needed)"
-                $Result = 3 
-                $ResultMsg = "IGNORED : DFL is already at $TargetMode (no change needed)" 
+            If($null -eq $TargetMode) {
+                # The installed ActiveDirectory module cannot express that level: calling the cmdlet would
+                # fail on a parameter binding error, which says nothing about the real cause.
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! The installed ActiveDirectory module does not know the Domain level 'Windows$($ResolvedLevel)Domain'"
+                $ResultMsg = "The installed ActiveDirectory module does not know the Domain level 'Windows$($ResolvedLevel)Domain' : a newer RSAT is required"
+                $Result = 2
+            }
+            ElseIf([int]$TargetMode -le [int]$CurrentDomainLevel) {
+                # Ordering, not equality: the directory never goes back down, so anything at or below the
+                # current level is a no-op rather than something to attempt.
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> IGNORED : DFL is already at $CurrentDomainLevel, target $TargetMode is not higher (no change needed)"
+                $Result = 3
+                $ResultMsg = "IGNORED : DFL is already at $CurrentDomainLevel, target $TargetMode is not higher (no change needed)"
             }
             Else {
                 Try {
@@ -694,7 +843,10 @@ Function Set-ADFunctionalLevel
 
                 }
                 catch {
-                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Domain Functional Level upgrade Failed : $($_.Exception.Message)" 
+                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                    $ErrText = $_.InvocationInfo.Line
+                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Domain Functional Level upgrade Failed at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     $ResultMsg = "DFL upgrade Failed : $($_.Exception.Message)"
                     $Result = 2
                 }
@@ -703,22 +855,30 @@ Function Set-ADFunctionalLevel
 
         }
         Else {
-            $TargetMode = "Windows" + $TargetLevel + "Forest"
-            If($TargetMode -like $CurrentForestLevel) {
-                # Skip operation if Target = Current   
-                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> IGNORED : FFL is already at $TargetMode (no change needed)"
-                $Result = 3 
-                $ResultMsg = "IGNORED : FFL is already at $TargetMode (no change needed)" 
+            $TargetMode = Resolve-FunctionalMode -CurrentMode $CurrentForestLevel -Level $ResolvedLevel -Scope 'Forest'
+
+            If($null -eq $TargetMode) {
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! The installed ActiveDirectory module does not know the Forest level 'Windows$($ResolvedLevel)Forest'"
+                $ResultMsg = "The installed ActiveDirectory module does not know the Forest level 'Windows$($ResolvedLevel)Forest' : a newer RSAT is required"
+                $Result = 2
+            }
+            ElseIf([int]$TargetMode -le [int]$CurrentForestLevel) {
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> IGNORED : FFL is already at $CurrentForestLevel, target $TargetMode is not higher (no change needed)"
+                $Result = 3
+                $ResultMsg = "IGNORED : FFL is already at $CurrentForestLevel, target $TargetMode is not higher (no change needed)"
             }
             Else {
                 Try {
                     Set-ADForestMode -Identity $ForestObj.RootDomain -ForestMode $TargetMode -Confirm:$false -ErrorAction Stop | Out-Null
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> SUCCESS : FFL Updated to $TargetMode"
-                    $Result = 0  
+                    $Result = 0
                     $ResultMsg = "SUCCESS : Forest Funtional Level Updated to $TargetMode"
                 }
                 catch {
-                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Forest Functional Level upgrade Failed : $($_.Exception.Message)" 
+                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                    $ErrText = $_.InvocationInfo.Line
+                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! Forest Functional Level upgrade Failed at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     $ResultMsg = "FFL upgrade Failed : $($_.Exception.Message)"
                     $Result = 2
                 }
@@ -739,19 +899,20 @@ Function Set-ADFunctionalLevel
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| INIT  ROTATIVE  LOG "
     if (Test-Path .\Logs\Debug\$DbgFile)
     {
-        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept"
+        if (-not((Get-WMIObject win32_operatingsystem).name -like "*2008*"))
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
     }
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| STOP  ROTATIVE  LOG "
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
-    return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResultMsg ; TaskExeLog = $null })
+    return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResultMsg ; TaskExeLog = $ResultMsg })
 }
 
 Export-ModuleMember -Function *

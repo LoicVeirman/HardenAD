@@ -114,6 +114,10 @@ Param(
     $xmlSourcePath
 )
 
+# HMAD, and what PowerShell Core does not have: hmadCompat.psm1 is copied next to this script by the GPO.
+if (-not (Get-Module -Name hmadCompat)) { Import-Module "$PSScriptRoot/hmadCompat.psm1" }
+$PSDefaultParameterValues = Use-HADLocalDC
+
 # FUNCTION: WRITE-DEBUGLOG
 # This function will add log information to the debug file. It ensure a proper formating.
 Function Write-DebugLog
@@ -186,6 +190,51 @@ Function Format-XML ([xml]$xml, $indent=1)
     return $StringWriter.ToString()
 }
 
+# FUNCTION: GET-TIERPATH
+# This function tells which tier a distinguishedName belongs to.
+# A tier is identified by the <path> value of a <targets> section: two targets sharing the same path
+# are the same tier, which is what makes the answer come from the configuration file instead of a
+# hardcoded list of tier names.
+# The match is done on the suffix, so a group stored in a sub-OU is still resolved to its tier, and the
+# longest match wins so that a nested tier path is never shadowed by the shorter one it ends with.
+# An empty return value means the DN sits outside of every declared tier.
+Function Get-TierPath
+{
+    Param(
+        [Parameter(Mandatory,Position=0)]
+        [AllowEmptyString()]
+        [String]
+        $DistinguishedName,
+
+        [Parameter(Mandatory,Position=1)]
+        [AllowEmptyCollection()]
+        [String[]]
+        $TierPaths
+    )
+
+    $Found = ""
+
+    if (-not [String]::IsNullOrWhiteSpace($DistinguishedName))
+    {
+        $Needle = $DistinguishedName.Trim().ToLower()
+
+        foreach ($TierPath in $TierPaths)
+        {
+            if ([String]::IsNullOrWhiteSpace($TierPath)) { continue }
+
+            $Candidate = $TierPath.Trim()
+            $Compared  = $Candidate.ToLower()
+
+            if (($Needle -eq $Compared -or $Needle.EndsWith(",$Compared")) -and $Candidate.Length -gt $Found.Length)
+            {
+                $Found = $Candidate
+            }
+        }
+    }
+
+    Return $Found
+}
+
 # STATIC PARTS 
 $CurrentDir     = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $EventLogName   = "Application"
@@ -200,7 +249,7 @@ $debugMessage  = @()
 $debugMessage += Write-DebugLog inf "--------------------`n### SCRIPT START ###`n--------------------"
 
 # Secondly, ensure we are running as administrator
-if ((New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+if ([Environment]::IsPrivilegedProcess)
 {
     $debugMessage += Write-DebugLog inf "RUN AS ADMINISTRATOR: True"
 } Else {
@@ -257,7 +306,6 @@ if ($UpdateConfig)
             $debugMessage += Write-DebugLog inf "successfully loaded the source xml file. Retrieving values..."
             
             Try {
-                
                 $CustomConfXml = [xml](Get-Content -Path "$CurrentDir\configuration-custom.xml" -Encoding utf8 -ErrorAction Stop)
                 $debugMessage += Write-DebugLog inf "configuration-custom.xml array object loaded"
             } Catch {
@@ -272,155 +320,200 @@ if ($UpdateConfig)
             # Update mode from TaskSequence file
             $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%LOCAL-ADMINS-RDU-MODE%' }).TranslateTo
             $CustomConfXml.customRuleSet.config.mode = $Data
-            $debugMessage += Write-DebugLog inf "Added to xml: mode ($data)"
             
             # Update OU LocalAdmins from TaskSequence file
             $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-LocalAdmins%' }).TranslateTo
             $CustomConfXml.customRuleSet.config.settings.LOCALADMIN.OU = $Data
-            $debugMessage += Write-DebugLog inf "Added to xml: OU-LocalAdmins ($data)"
 
             # Update OU RDU from TaskSequence file
             $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-LocalRDU%' }).TranslateTo
             $CustomConfXml.customRuleSet.config.settings.RDU.OU = $Data
-            $debugMessage += Write-DebugLog inf "Added to xml: OU-LocalRDU ($data)"
 
             # Update GroupName for LocalAdmins from TaskSequence file
             $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%Groups_Computers_LA%' }).TranslateTo
-            $Data = $Data -replace '%ComputerName%', '' # Remove the %ComputerName% placeholder
+            $Data = $Data -replace '%ComputerName%', ''
             $CustomConfXml.customRuleSet.config.settings.LOCALADMIN.GroupName = $Data
-            $debugMessage += Write-DebugLog inf "Added to xml: GroupName for Local admin ($data)"
 
             # Update GroupName for LocalRDU from TaskSequence file
             $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%Groups_Computers_RDU%' }).TranslateTo
-            $Data = $Data -replace '%ComputerName%', '' # Remove the %ComputerName% placeholder
+            $Data = $Data -replace '%ComputerName%', ''
             $CustomConfXml.customRuleSet.config.settings.RDU.GroupName = $Data
-            $debugMessage += Write-DebugLog inf "Added to xml: GroupName for Local RDU ($data)"
 
+            # Update the members flush policy from TaskSequence file. SetAttribute is used so that a
+            # configuration file written before this setting existed gains the attribute instead of
+            # failing. A token left empty, or missing from the TaskSequence file, means "No": keeping
+            # the members is the only value that can never destroy a membership by surprise.
+            $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%LOCAL-ADMINS-FLUSH-ON-TIER-CHANGE%' }).TranslateTo
+            if ($Data -ne 'Yes') { $Data = 'No' }
+            $CustomConfXml.customRuleSet.config.settings.LOCALADMIN.SetAttribute('FlushOnTierChange', $Data)
+            $debugMessage += Write-DebugLog inf "LOCALADMIN FlushOnTierChange set to '$Data'."
 
-            # Settings/Translation/WellKnownID --> %OS-SRV-MAJOR-VERSION%
+            $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%LOCAL-RDU-FLUSH-ON-TIER-CHANGE%' }).TranslateTo
+            if ($Data -ne 'Yes') { $Data = 'No' }
+            $CustomConfXml.customRuleSet.config.settings.RDU.SetAttribute('FlushOnTierChange', $Data)
+            $debugMessage += Write-DebugLog inf "RDU FlushOnTierChange set to '$Data'."
+
+            # Update OS Versions
             $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OS-SRV-MAJOR-VERSION%' }).TranslateTo
             $CustomConfXml.customRuleSet.config.operatingSystems.supported.server.MajorVersion = $Data
-            $debugMessage += Write-DebugLog inf "Added to xml: OS-SRV-MAJOR-VERSION ($data)"
 
-
-            # Settings/Translation/WellKnownID --> %OS-SRV-MINOR-VERSION%
             $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OS-SRV-MINOR-VERSION%' }).TranslateTo
             $CustomConfXml.customRuleSet.config.operatingSystems.supported.server.MinorVersion = $Data
-            $debugMessage += Write-DebugLog inf "Added to xml: OS-SRV-MINOR-VERSION ($data)"
 
-            # Settings/Translation/WellKnownID --> %OS-SRV-MAJOR-VERSION%
+            $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OS-SRV-BUILD%' }).TranslateTo
+            if ($Data) { $CustomConfXml.customRuleSet.config.operatingSystems.supported.server.SetAttribute('Build', $Data) }
+
             $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OS-CLIENT-MAJOR-VERSION%' }).TranslateTo
             $CustomConfXml.customRuleSet.config.operatingSystems.supported.client.MajorVersion = $Data
-            $debugMessage += Write-DebugLog inf "Added to xml: OS-CLIENT-MAJOR-VERSION ($data)"
 
-            # Settings/Translation/WellKnownID --> %OS-SRV-MINOR-VERSION%
             $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OS-CLIENT-MINOR-VERSION%' }).TranslateTo
             $CustomConfXml.customRuleSet.config.operatingSystems.supported.client.MinorVersion = $Data
-            $debugMessage += Write-DebugLog inf "Added to xml: OS-CLIENT-MINOR-VERSION ($data)"
 
-            # Settings/Translation/WellKnownID --> PREFIX DOMLOC
+            $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OS-CLIENT-BUILD%' }).TranslateTo
+            if ($Data) { $CustomConfXml.customRuleSet.config.operatingSystems.supported.client.SetAttribute('Build', $Data) }
+
+            # Update Prefix
             $Data = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%Prefix-domLoc%' }).TranslateTo
             $CustomConfXml.customRuleSet.config.PrefixDomLoc = $Data
-            $debugMessage += Write-DebugLog inf "Added to xml: PrefixDomLoc ($data)"
             
 
-            # Edit data path for default target in configuration-custom.xml
+            # --- RÉCUPÉRATION DES BRIQUES DE TOPOLOGIE ---
             $Data_DOMAIN = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%RootDN%' }).TranslateTo
             $Data_ADMIN_OU = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-Adm%' }).TranslateTo
-            $Data = "OU=$Data_ADMIN_OU,$Data_DOMAIN"
-            $CustomConfXml.customRuleSet.default.target.path = $CustomConfXml.customRuleSet.default.target.path -replace "OU=_Administration,DC=HARDEN,DC=AD", $Data
+            
+            # Briques d'Administration (Tiers et Groupes)
+            $OU_Groups = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-ADM-Groups%' }).TranslateTo
+            $OU_T0     = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-ADM-Tier0%' }).TranslateTo
+            $OU_T1     = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-ADM-Tier1%' }).TranslateTo
+            $OU_T2     = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-ADM-Tier2%' }).TranslateTo
+            $OU_T1L    = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-ADM-Tier1L%' }).TranslateTo
+            $OU_T2L    = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-ADM-Tier2L%' }).TranslateTo
+            
+            # Briques d'Administration (Ressources)
+            $OU_PAW    = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-ADM-PAW%' }).TranslateTo
+            $OU_Mgmt   = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-ADM-MgmtServers%' }).TranslateTo
+            $OU_Srv    = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-ADM-Servers%' }).TranslateTo
+            $OU_Wks    = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-ADM-Workstations%' }).TranslateTo
 
-            # Edit data path for each target in configuration-custom.xml
-            foreach ($node in $CustomConfXml.customRuleSet.targets.ChildNodes) {
-                if ($node.path) {
-                    $node.path = $node.path -replace "OU=_Administration,DC=HARDEN,DC=AD", $Data
+            # Briques de Production et Legacy
+            $Prod_T0   = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-Production-T0%' }).TranslateTo
+            $Prod_T1   = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-Production-T1%' }).TranslateTo
+            $Prod_T2   = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-Production-T2%' }).TranslateTo
+            $Prod_T1L  = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-Production-T1L%' }).TranslateTo
+            $Prod_T2L  = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-Production-T2L%' }).TranslateTo
+            
+            # Brique Provisioning
+            $Prov_OU   = ($SourceXml.Settings.Translation.WellKnownID | Where-Object { $_.TranslateFrom -eq '%OU-Provisionning%' }).TranslateTo
+
+            $AdminRootPath = "OU=$Data_ADMIN_OU,$Data_DOMAIN"
+
+            # --- 1. MISE A JOUR DES TARGETS ---
+            $CustomConfXml.customRuleSet.default.target.path = "OU=$OU_Groups,OU=$OU_T0,$AdminRootPath"
+
+            foreach ($node in $CustomConfXml.customRuleSet.targets.ChildNodes | Where-Object { $_.NodeType -eq 'Element' }) {
+                switch -Regex ($node.Name) {
+                    "tier1leg"      { $node.path = "OU=$OU_Groups,OU=$OU_T1L,$AdminRootPath"; break }
+                    "tier2leg"      { $node.path = "OU=$OU_Groups,OU=$OU_T2L,$AdminRootPath"; break }
+                    "tier1|pawprod" { $node.path = "OU=$OU_Groups,OU=$OU_T1,$AdminRootPath"; break }
+                    "tier2"         { $node.path = "OU=$OU_Groups,OU=$OU_T2,$AdminRootPath"; break }
+                    default         { $node.path = "OU=$OU_Groups,OU=$OU_T0,$AdminRootPath"; break } # tier0server, tier0client, pawtier0...
                 }
             }
 
 
-            
-            # Edit Sources data in config-custom file
+            # --- 2. MISE A JOUR DES SOURCES (DYNAMIQUE SELON LA TOPOLOGIE) ---
             $sourcesNode = $CustomConfXml.customRuleSet.sources
             $sourcesNode.RemoveAll()
             $debugMessage += Write-DebugLog inf "Node <sources> has been removed from configuration-custom.xml."
-            $ouTranslationsNode = $SourceXml.Settings.Translation
 
-            # Tableau pour stocker les dnPatterns et leurs attributs
             $sourcesData = @()
 
-            # Translations OU à rechercher (Correspondent aux TranslateFrom)
-            $ouTranslations = @(
-                "%OU-Production-T0%",
-                "%OU-Production-T1%",
-                "%OU-Production-T2%",
-                "%OU-Adm%",
-                "%OU-Provisionning%"
-            )
+            # A. Règles pour la Production T0
+            if ($Prod_T0) {
+                $dnPattern = "OU=$Prod_T0"
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = "serve"; target = "tier0server"; LegacyTarget = "" }
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = "Windo"; target = "tier0client"; LegacyTarget = "" }
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "tier0server"; LegacyTarget = "" }
+            }
 
-
-            # Parcourir les translation OU
-            foreach ($ouTranslation in $ouTranslations) {
-                try {
-                    $ouValue = ($ouTranslationsNode.wellKnownID | Where-Object { $_.TranslateFrom -eq $ouTranslation }).TranslateTo | Select-Object -First 1 -ErrorAction Stop
-                    $dnPattern = "OU=$ouValue"
-
-                    $debugMessage += Write-DebugLog inf "Translation '$ouTranslation' trouvée. dnPattern = '$dnPattern'."
-
-                    # Ajouter les dnPatterns et leurs attributs au tableau
-                    switch ($ouTranslation) {
-                        "%OU-Production-T0%" {
-                            $sourcesData += @{ dnPattern = $dnPattern; osPattern = "serve"; target = "tier0server"; LegacyTarget = "" }
-                            $sourcesData += @{ dnPattern = $dnPattern; osPattern = "Windo"; target = "tier0client"; LegacyTarget = "" }
-                            $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "tier0server"; LegacyTarget = "" }
-                        }
-                        "%OU-Production-T1%" {
-                            $sourcesData += @{ dnPattern = $dnPattern; osPattern = "serve"; target = "tier1"; LegacyTarget = "tier1leg" }
-                            if ($ouValue -ne ($ouTranslationsNode.wellKnownID | Where-Object { $_.TranslateFrom -eq "%OU-Production-T2%" }).TranslateTo) {
-                                $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "tier0server"; LegacyTarget = "" }
-                            }
-                        }
-                        "%OU-Production-T2%" {
-                            $sourcesData += @{ dnPattern = $dnPattern; osPattern = "Windo"; target = "tier2"; LegacyTarget = "tier2leg" }
-                            $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "tier0server"; LegacyTarget = "" }
-                        }
-                        "%OU-Provisionning%" {
-                            $sourcesData += @{ dnPattern = $dnPattern; osPattern = "serve"; target = "provisioningtier1"; LegacyTarget = "" }
-                            $sourcesData += @{ dnPattern = $dnPattern; osPattern = "Windo"; target = "provisioningtier2"; LegacyTarget = "" }
-                            $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "provisioningtier0"; LegacyTarget = "" }
-                        }
-                        "%OU-Adm%" {
-                            $admOU = ($ouTranslationsNode.wellKnownID | Where-Object { $_.TranslateFrom -eq "%OU-Adm%" }).TranslateTo
-                            $pawAccessOU = ($ouTranslationsNode.wellKnownID | Where-Object { $_.TranslateFrom -eq "%OU-PawAcs%" }).TranslateTo
-                            $pawT0OU = ($ouTranslationsNode.wellKnownID | Where-Object { $_.TranslateFrom -eq "%OU-PAW-T0%" }).TranslateTo
-                            $pawT12LOU = ($ouTranslationsNode.wellKnownID | Where-Object { $_.TranslateFrom -eq "%OU-PAW-T12L%" }).TranslateTo
-
-                            if ($pawAccessOU) {
-                                $sourcesData += @{ dnPattern = "OU=$pawAccessOU,OU=$admOU"; osPattern = ".*"; target = "pawtier0"; LegacyTarget = "" }
-                            }
-                            if ($pawT0OU) {
-                                $sourcesData += @{ dnPattern = "OU=$pawT0OU,OU=$admOU"; osPattern = ".*"; target = "pawtier0"; LegacyTarget = "" }
-                            }
-                            if ($pawT12LOU) {
-                                $sourcesData += @{ dnPattern = "OU=$pawT12LOU,OU=$admOU"; osPattern = ".*"; target = "pawprod"; LegacyTarget = "" }
-                            }
-                        }
-                    }
+            # B. Règles pour la Production T1 et T2
+            if ($Prod_T1 -eq $Prod_T2 -and $Prod_T1) {
+                # Cas: Topologie Combinée (Ex: Harden_T12)
+                $dnPattern = "OU=$Prod_T1"
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = "serve"; target = "tier1"; LegacyTarget = "tier1leg" }
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = "Windo"; target = "tier2"; LegacyTarget = "tier2leg" }
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "tier0server"; LegacyTarget = "" }
+            } else {
+                # Cas: Topologie Séparée (Ex: Harden_T1 et Harden_T2)
+                if ($Prod_T1) {
+                    $dnPattern = "OU=$Prod_T1"
+                    $sourcesData += @{ dnPattern = $dnPattern; osPattern = "serve"; target = "tier1"; LegacyTarget = "tier1leg" }
+                    $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "tier0server"; LegacyTarget = "" }
                 }
-                catch {
-                    Write-Warning "Translation '$ouTranslation' non trouvée. Données ignorées."
+                if ($Prod_T2) {
+                    $dnPattern = "OU=$Prod_T2"
+                    $sourcesData += @{ dnPattern = $dnPattern; osPattern = "Windo"; target = "tier2"; LegacyTarget = "tier2leg" }
+                    $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "tier0server"; LegacyTarget = "" }
                 }
             }
 
-            # Ajouter les sources au nœud <sources>
+            # C. Règles pour la Production Legacy T1L et T2L
+            if ($Prod_T1L -eq $Prod_T2L -and $Prod_T1L) {
+                # Cas: Topologie Combinée Legacy (Ex: Harden_TL)
+                $dnPattern = "OU=$Prod_T1L"
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = "serve"; target = "tier1leg"; LegacyTarget = "tier1leg" }
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = "Windo"; target = "tier2leg"; LegacyTarget = "tier2leg" }
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "tier0server"; LegacyTarget = "" }
+            } else {
+                # Cas: Topologie Séparée Legacy (Ex: Harden_T1L et Harden_T2L)
+                if ($Prod_T1L) {
+                    $dnPattern = "OU=$Prod_T1L"
+                    $sourcesData += @{ dnPattern = $dnPattern; osPattern = "serve"; target = "tier1leg"; LegacyTarget = "tier1leg" }
+                    $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "tier0server"; LegacyTarget = "" }
+                }
+                if ($Prod_T2L) {
+                    $dnPattern = "OU=$Prod_T2L"
+                    $sourcesData += @{ dnPattern = $dnPattern; osPattern = "Windo"; target = "tier2leg"; LegacyTarget = "tier2leg" }
+                    $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "tier0server"; LegacyTarget = "" }
+                }
+            }
+
+            # D. Règles pour le Provisioning
+            if ($Prov_OU) {
+                $dnPattern = "OU=$Prov_OU"
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = "serve"; target = "provisioningtier1"; LegacyTarget = "" }
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = "Windo"; target = "provisioningtier2"; LegacyTarget = "" }
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "provisioningtier0"; LegacyTarget = "" }
+            }
+
+            # E. Règles pour l'Administration (Briques dynamiques PAW et MgmtServers)
+            if ($OU_PAW -and $OU_Wks -and $OU_T0) {
+                $dnPattern = "OU=$OU_Wks,OU=$OU_PAW,OU=$OU_T0,OU=$Data_ADMIN_OU"
+                $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "pawtier0"; LegacyTarget = "" }
+            }
+
+            if ($OU_Mgmt -and $OU_Srv) {
+                if ($OU_T0) {
+                    $dnPattern = "OU=$OU_Srv,OU=$OU_Mgmt,OU=$OU_T0,OU=$Data_ADMIN_OU"
+                    $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "pawtier0"; LegacyTarget = "" }
+                }
+                if ($OU_T1) {
+                    $dnPattern = "OU=$OU_Srv,OU=$OU_Mgmt,OU=$OU_T1,OU=$Data_ADMIN_OU"
+                    $sourcesData += @{ dnPattern = $dnPattern; osPattern = ".*"; target = "pawprod"; LegacyTarget = "" }
+                }
+            }
+
+            # --- ECRITURE DES NOUVELLES SOURCES ---
             foreach ($source in $sourcesData) {
                 $sourceElement = $CustomConfXml.CreateElement("source")
-                foreach ($key in $source.Keys) {
-                    $sourceElement.SetAttribute($key, $source.$key)
-                }
+                $sourceElement.SetAttribute("dnPattern", $source.dnPattern)
+                $sourceElement.SetAttribute("osPattern", $source.osPattern)
+                $sourceElement.SetAttribute("target", $source.target)
+                $sourceElement.SetAttribute("LegacyTarget", $source.LegacyTarget)
                 $sourcesNode.AppendChild($sourceElement) | Out-Null
             }
 
-            # Ajouter la source par défaut
+            # Ajouter la source par défaut (Catch-all final)
             $defaultSourceElement = $CustomConfXml.CreateElement("source")
             $defaultSourceElement.SetAttribute("dnPattern", ".*")
             $defaultSourceElement.SetAttribute("osPattern", ".*")
@@ -428,7 +521,7 @@ if ($UpdateConfig)
             $defaultSourceElement.SetAttribute("LegacyTarget", "")
             $sourcesNode.AppendChild($defaultSourceElement) | Out-Null
 
-            $CustomConfXml.Save("$CurrentDir\configuration-custom.xml")
+            $CustomConfXml.Save("$CurrentDir/configuration-custom.xml")
 
             $debugMessage += Write-DebugLog inf "File configuration.xml and configuration-custom.xml generated."
             Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 0 -Category 0 -Message "configuration.xml: successfully updated."
@@ -446,7 +539,6 @@ if ($UpdateConfig)
             } Else {
                 $debugMessage += Write-DebugLog inf "File configuration.xml.backup is not present: no action taken."
             }
-
 
         } Else {
             $debugMessage += Write-DebugLog error "$xmlSourcePath is not a correct XML!"
@@ -474,10 +566,10 @@ if ($ComputerName -and -not($UpdateConfig))
     # Get Computer AD information
     $Error.Clear()
     Try {
-        $myComputer = Get-ADComputer $ComputerName -Server $hostname -Properties * -ErrorAction SilentlyContinue
+        $myComputer = Get-ADComputer $ComputerName -Server $hostname -Properties * -ErrorAction Stop
 
         $domainName = (Get-ADDomain).DNSRoot
-        $hardenNetlogonPath = Join-Path -Path "\\$domainName" -ChildPath "SYSVOL\$domainName\scripts\HardenAD\HAD-TS-Local-admins-groups\Set-LocalAdminGroups"
+        $hardenNetlogonPath = "\\$domainName\SYSVOL\$domainName\scripts\HardenAD\HAD-TS-Local-admins-groups\Set-LocalAdminGroups"
 
         $debugMessage += Write-DebugLog inf "[WORKING ON $myComputer]"
         $debugMessage += Write-DebugLog inf "[NETLOGON HARDEN PATH : $hardenNetlogonPath]"
@@ -493,7 +585,7 @@ if ($ComputerName -and -not($UpdateConfig))
     # Loading XML configuration
     $Error.Clear()
     Try {
-        $myConfig = [xml](Get-Content "$hardenNetlogonPath\configuration-custom.xml" -Encoding UTF8 -ErrorAction SilentlyContinue)
+        $myConfig = [xml](Get-Content (Resolve-HADPath "$hardenNetlogonPath\configuration-custom.xml") -Encoding UTF8 -ErrorAction SilentlyContinue)
         $debugMessage += Write-DebugLog inf "File 'configuration-custom.xml' loaded"
     } Catch {
         $debugMessage += Write-DebugLog error "File 'configuration-custom.xml' is not accessible!"
@@ -522,11 +614,27 @@ if ($ComputerName -and -not($UpdateConfig))
     $LA_GroupName = $myConfig.customRuleSet.config.settings.LOCALADMIN.GroupName
     $RDU_GroupName = $myConfig.customRuleSet.config.settings.RDU.GroupName
 
+    # Load the members flush policy of each group family. Only the literal value 'Yes' enables the
+    # flush: an absent attribute, an empty one or any unexpected value keeps the members, because
+    # removing a membership cannot be undone from here.
+    $LA_Flush = ($myConfig.customRuleSet.config.settings.LOCALADMIN.FlushOnTierChange -eq 'Yes')
+    $RDU_Flush = ($myConfig.customRuleSet.config.settings.RDU.FlushOnTierChange -eq 'Yes')
+
+    # Collect every tier path declared by the configuration file. They are what tells a move inside a
+    # tier from a move to another tier.
+    $TierPaths = @()
+    $TierPaths += @(Select-Xml $myConfig -XPath "//targets/*/path" | ForEach-Object { $_.Node.InnerText })
+    $TierPaths += @(Select-Xml $myConfig -XPath "//default/target/path" | ForEach-Object { $_.Node.InnerText })
+    $TierPaths = @($TierPaths | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+
     $debugMessage += Write-DebugLog inf "Script mode : $mode"
     $debugMessage += Write-DebugLog inf "LOCALADMIN OU: $LA_OU"
     $debugMessage += Write-DebugLog inf "LOCALADMIN GroupName: $LA_GroupName"
+    $debugMessage += Write-DebugLog inf "LOCALADMIN FlushOnTierChange: $LA_Flush"
     $debugMessage += Write-DebugLog inf "RDU OU: $RDU_OU"
     $debugMessage += Write-DebugLog inf "RDU GroupName: $RDU_GroupName"
+    $debugMessage += Write-DebugLog inf "RDU FlushOnTierChange: $RDU_Flush"
+    $debugMessage += Write-DebugLog inf "Tier paths declared: $($TierPaths.count)"
 
 
 
@@ -554,19 +662,31 @@ if ($ComputerName -and -not($UpdateConfig))
                             $debugMessage += Write-DebugLog inf "OS PATTERN: detected as a Windows server (OperatingSystem matching 'serv')"
                             $osMaj = [int]$myConfig.customRuleSet.config.operatingSystems.supported.server.MajorVersion
                             $osMin = [int]$myConfig.customRuleSet.config.operatingSystems.supported.server.MinorVersion
+                            $osBuild = [int]$myConfig.customRuleSet.config.operatingSystems.supported.server.Build
                         }
                         $false {
                             $debugMessage += Write-DebugLog inf "OS PATTERN: detected as a Windows client (OperatingSystem not matching 'serv'.)"
                             $osMaj = [int]$myConfig.customRuleSet.config.operatingSystems.supported.client.MajorVersion
                             $osMin = [int]$myConfig.customRuleSet.config.operatingSystems.supported.client.MinorVersion
+                            $osBuild = [int]$myConfig.customRuleSet.config.operatingSystems.supported.client.Build
                         }
                     }
                     # Comparing existing value...
-                    $CptrOSver = ($myComputer.OperatingSystemVersion -split ' ')[0] -split '\.'
-                    if ([int]$CptrOSver[0] -lt $osMaj -or ([int]$CptrOSver[0] -eq $osMaj -and [int]$CptrOSver[1] -lt $osMin))
+
+                    $osVersionClean = $myComputer.OperatingSystemVersion -replace '[()]','' -replace ' ','.'
+                    $CptrOSver = $osVersionClean -split '\.'
+                    
+                    $cMaj = if ($CptrOSver.Count -ge 1) { [int]$CptrOSver[0] } else { 0 }
+                    $cMin = if ($CptrOSver.Count -ge 2) { [int]$CptrOSver[1] } else { 0 }
+                    $cBld = if ($CptrOSver.Count -ge 3) { [int]$CptrOSver[2] } else { 0 }
+
+                    # La machine est Legacy si Major est inférieur, ou Minor inférieur, ou Build inférieur
+                    if ( ($cMaj -lt $osMaj) -or 
+                         ($cMaj -eq $osMaj -and $cMin -lt $osMin) -or 
+                         ($cMaj -eq $osMaj -and $cMin -eq $osMin -and $cBld -lt $osBuild) )
                     {
                         # is Legacy
-                        $debugMessage += Write-DebugLog warn "OS VERSION: legacy OS detected (MajorVersion=$($CptrOSver[0]) vs $osMaj, MinorVersion=$($CptrOSver[1]) vs $osMin)"
+                        $debugMessage += Write-DebugLog warn "OS VERSION: legacy OS detected (Detected: $cMaj.$cMin.$cBld vs Target: $osMaj.$osMin.$osBuild)"
                         $debugMessage += Write-DebugLog warn "OS VERSION: [debug: <target='$($Source.target)' targetLegacy='$($Source.Legacytarget)'>]"
                         if ($Source.LegacyTarget -ne "" -and $Source.LegacyTarget -ne $null)
                         {
@@ -575,7 +695,7 @@ if ($ComputerName -and -not($UpdateConfig))
                             $myTarget = $Source.Target
                         }
                     } Else {
-                        $debugMessage += Write-DebugLog inf "OS VERSION: modern OS detected (MajorVersion=$($CptrOSver[0]) vs $osMaj, MinorVersion=$($CptrOSver[1]) vs $osMin)"
+                        $debugMessage += Write-DebugLog inf "OS VERSION: modern OS detected (Detected: $cMaj.$cMin.$cBld vs Target: $osMaj.$osMin.$osBuild)"
                         $myTarget = $Source.target
                     }
                 } Else {
@@ -623,19 +743,37 @@ if ($ComputerName -and -not($UpdateConfig))
             # Reading data from expected target.
             $GroupName = $prefixDomLoc + $LA_GroupName + $myComputer.Name
             $GroupDesc = ($xmlTarget.description).replace('%ComputerName%',$myComputer.Name)
-            $GroupPath = $LA_OU + $xmlTarget.path
+            
+            # Gestion du Subpath
+            $subPath = $xmlTarget.subpath
+            if ([string]::IsNullOrWhiteSpace($subPath)) {
+                $GroupPath = $LA_OU + $xmlTarget.path
+            } else {
+                $GroupPath = $subPath + ","+ $LA_OU  + $xmlTarget.path
+            }
+            
             $GroupCate = $xmlTarget.category
             $GroupScop = $xmlTarget.scope
         } Else {
             # Reading data from default target.
             $xmlTarget = Select-Xml $myConfig -XPath "//default/target" | Select-Object -ExpandProperty "Node"
             $GroupName = $prefixDomLoc + $LA_GroupName + $myComputer.Name
-            #$GroupName = ($xmlTarget.name).replace('%ComputerName%',$myComputer.Name)
             $GroupDesc = ($xmlTarget.description).replace( '%ComputerName',$myComputer.Name)
-            $GroupPath = $LA_OU + $xmlTarget.path
+            
+            # Gestion du Subpath
+            $subPath = $xmlTarget.subpath
+            if ([string]::IsNullOrWhiteSpace($subPath)) {
+                $GroupPath = $LA_OU + $xmlTarget.path
+            } else {
+                $GroupPath = $subPath + "," + $LA_OU + $xmlTarget.path
+            }
+            
             $GroupCate = $xmlTarget.category
             $GroupScop = $xmlTarget.scope
         }
+        # Flush policy in use for this family of groups
+        $FlushEnabled = $LA_Flush
+
         # Debug log
         $debugMessage += Write-DebugLog inf ">> TARGET DATA (LOCALADMIN):`n>> Group Name......: $GroupName`n>> Description.....: $GroupDesc`n>> Group Category..: $GroupCate`n>> Group Scope.....: $GroupScop`n>> Path............: $GroupPath"
 
@@ -643,7 +781,7 @@ if ($ComputerName -and -not($UpdateConfig))
         # First: does the group already exists?
         $Error.clear()
         Try {
-            $myGroup = Get-ADGroup $GroupName -Server $hostname -ErrorAction SilentlyContinue
+            $myGroup = Get-ADGroup $GroupName -Server $hostname -ErrorAction Stop
             $debugMessage += Write-DebugLog inf "Group object exists. the group will be checked."
             $CreateGrp = $false
         } Catch {
@@ -667,7 +805,8 @@ if ($ComputerName -and -not($UpdateConfig))
             }
 
         } Else {
-            # Checking if the group is localized at the right place. If not, the group will be moved and flushed of its members.
+            # Checking if the group is localized at the right place. If not, the group will be moved, and the
+            # flush policy decides what happens to its members.
             $debugMessage += Write-DebugLog inf "Debug: [CurrentPath=$(($myGroup.DistinguishedName).Replace("CN=$($myGroup.Name),",''))]`nDebug: [  GroupPath=$GroupPath]"
 
             if (($myGroup.DistinguishedName).Replace("CN=$($myGroup.Name),",'') -eq $GroupPath)
@@ -677,25 +816,55 @@ if ($ComputerName -and -not($UpdateConfig))
                 Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 0 -Category 0 -Message "NO CHANGE: the group '$GroupName' is already presents in $GroupPath"
 
             } Else {
-                # The group is not present in the right OU. The group will be purged of its members and moved.
+                # The group is not present in the right OU: it will be moved. Its members are removed only
+                # when the move crosses a tier boundary and the flush is enabled for this family of groups.
+                # A move that stays inside the same tier - a subpath being added, an OU being renamed - is a
+                # relocation, not a change of ownership, and must not cost the membership.
                 $debugMessage += Write-DebugLog warn "CHANGE DETECTED: the group is not present in the right OU"
 
-                # Clearing membership
-                $Error.clear()
-                Try {
-                    $void = $myGroup | Set-ADGroup -Clear member
-                    $debugMessage += Write-DebugLog inf "The group $GroupName has been cleared from its members."
-                    Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 0 -Category 0 -Message "SUCCESS: the group '$GroupName' has been flushed from its members."
-                } Catch {
-                    $debugMessage += Write-DebugLog error "The group $GroupName has NOT been cleared from its members."
-                    $debugMessage += Write-DebugLog error "-- > Error detailled: $($Error[0].Exception.Message)"  
-                    Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType FailureAudit -EventId 24 -Category 0 -Message "ERROR: the group '$GroupName' was not flushed from its members."
+                $CurrentPath = ($myGroup.DistinguishedName).Replace("CN=$($myGroup.Name),",'')
+                $SourceTier  = Get-TierPath $CurrentPath $TierPaths
+                $TargetTier  = Get-TierPath $GroupPath $TierPaths
+                $TierChanged = ($SourceTier -ne $TargetTier)
+
+                if ([String]::IsNullOrWhiteSpace($SourceTier))
+                {
+                    # The current location belongs to no declared tier: the configuration file knows no
+                    # owner for this group. It is handled as a tier change, so that members inherited from
+                    # outside the model do not silently enter it.
+                    $debugMessage += Write-DebugLog warn "TIER CHECK: the current location matches no declared tier."
+                }
+                $debugMessage += Write-DebugLog inf "TIER CHECK: from [$SourceTier] to [$TargetTier] - tier changed: $TierChanged - flush enabled: $FlushEnabled"
+
+                if ($FlushEnabled -and $TierChanged)
+                {
+                    # Clearing membership
+                    $Error.clear()
+                    Try {
+                        $void = $myGroup | Set-ADGroup -Clear member -Server $hostname
+                        $debugMessage += Write-DebugLog inf "The group $GroupName has been cleared from its members."
+                        Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 0 -Category 0 -Message "SUCCESS: the group '$GroupName' has been flushed from its members."
+                    } Catch {
+                        $debugMessage += Write-DebugLog error "The group $GroupName has NOT been cleared from its members."
+                        $debugMessage += Write-DebugLog error "-- > Error detailled: $($Error[0].Exception.Message)"
+                        Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType FailureAudit -EventId 24 -Category 0 -Message "ERROR: the group '$GroupName' was not flushed from its members."
+                    }
+
+                } Else {
+                    if (-not $FlushEnabled)
+                    {
+                        $KeepReason = "the flush on tier change is disabled"
+                    } Else {
+                        $KeepReason = "the group stays in the tier [$TargetTier]"
+                    }
+                    $debugMessage += Write-DebugLog inf "NO FLUSH: the group $GroupName keeps its members ($KeepReason)."
+                    Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 26 -Category 0 -Message "NO FLUSH: the group '$GroupName' keeps its members ($KeepReason)."
                 }
 
                 # Moving group to the new OU
                 $Error.clear()
                 Try {
-                    $void = Move-ADObject -Identity $myGroup.ObjectGUID -TargetPath $GroupPath
+                    $void = Move-ADObject -Identity $myGroup.ObjectGUID -TargetPath $GroupPath -Server $hostname
                     $debugMessage += Write-DebugLog inf "The group $GroupName has been relocated to $GroupPath."
                     Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 0 -Category 0 -Message "SUCCESS: the group '$GroupName' has been relocated to $GroupPath."
                 } Catch {
@@ -715,9 +884,16 @@ if ($ComputerName -and -not($UpdateConfig))
         {
             # Reading data from expected target.
             $GroupName = $prefixDomLoc + $RDU_GroupName  + $myComputer.Name
-
             $GroupDesc = ($xmlTarget.description).replace('%ComputerName%',$myComputer.Name)
-            $GroupPath = $RDU_OU + $xmlTarget.path
+            
+            # Gestion du Subpath
+            $subPath = $xmlTarget.subpath
+            if ([string]::IsNullOrWhiteSpace($subPath)) {
+                $GroupPath = $RDU_OU + $xmlTarget.path
+            } else {
+                $GroupPath = $subPath + "," + $RDU_OU + $xmlTarget.path
+            }
+            
             $GroupCate = $xmlTarget.category
             $GroupScop = $xmlTarget.scope
         } Else {
@@ -725,18 +901,29 @@ if ($ComputerName -and -not($UpdateConfig))
             $xmlTarget = Select-Xml $myConfig -XPath "//default/target" | Select-Object -ExpandProperty "Node"
             $GroupName = $prefixDomLoc + $RDU_GroupName  + $myComputer.Name
             $GroupDesc = ($xmlTarget.description).replace( '%ComputerName',$myComputer.Name)
-            $GroupPath = $RDU_OU + $xmlTarget.path
+            
+            # Gestion du Subpath
+            $subPath = $xmlTarget.subpath
+            if ([string]::IsNullOrWhiteSpace($subPath)) {
+                $GroupPath = $RDU_OU + $xmlTarget.path
+            } else {
+                $GroupPath = $subPath + "," + $RDU_OU + $xmlTarget.path
+            }
+            
             $GroupCate = $xmlTarget.category
             $GroupScop = $xmlTarget.scope
         }
         
+        # Flush policy in use for this family of groups
+        $FlushEnabled = $RDU_Flush
+
         $debugMessage += Write-DebugLog inf ">> TARGET DATA (RDU):`n>> Group Name......: $GroupName`n>> Description.....: $GroupDesc`n>> Group Category..: $GroupCate`n>> Group Scope.....: $GroupScop`n>> Path............: $GroupPath"
 
         # Time to deal with the group object. 
         # First: does the group already exists?
         $Error.clear()
         Try {
-            $myGroup = Get-ADGroup $GroupName -Server $hostname -ErrorAction SilentlyContinue
+            $myGroup = Get-ADGroup $GroupName -Server $hostname -ErrorAction Stop
             $debugMessage += Write-DebugLog inf "Group object exists. the group will be checked."
             $CreateGrp = $false
         } Catch {
@@ -760,7 +947,8 @@ if ($ComputerName -and -not($UpdateConfig))
             }
 
         } Else {
-            # Checking if the group is localized at the right place. If not, the group will be moved and flushed of its members.
+            # Checking if the group is localized at the right place. If not, the group will be moved, and the
+            # flush policy decides what happens to its members.
             $debugMessage += Write-DebugLog inf "Debug: [CurrentPath=$(($myGroup.DistinguishedName).Replace("CN=$($myGroup.Name),",''))]`nDebug: [  GroupPath=$GroupPath]"
 
             if (($myGroup.DistinguishedName).Replace("CN=$($myGroup.Name),",'') -eq $GroupPath)
@@ -770,25 +958,55 @@ if ($ComputerName -and -not($UpdateConfig))
                 Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 0 -Category 0 -Message "NO CHANGE: the group '$GroupName' is already presents in $GroupPath"
 
             } Else {
-                # The group is not present in the right OU. The group will be purged of its members and moved.
+                # The group is not present in the right OU: it will be moved. Its members are removed only
+                # when the move crosses a tier boundary and the flush is enabled for this family of groups.
+                # A move that stays inside the same tier - a subpath being added, an OU being renamed - is a
+                # relocation, not a change of ownership, and must not cost the membership.
                 $debugMessage += Write-DebugLog warn "CHANGE DETECTED: the group is not present in the right OU"
 
-                # Clearing membership
-                $Error.clear()
-                Try {
-                    $void = $myGroup | Set-ADGroup -Clear member
-                    $debugMessage += Write-DebugLog inf "The group $GroupName has been cleared from its members."
-                    Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 0 -Category 0 -Message "SUCCESS: the group '$GroupName' has been flushed from its members."
-                } Catch {
-                    $debugMessage += Write-DebugLog error "The group $GroupName has NOT been cleared from its members."
-                    $debugMessage += Write-DebugLog error "-- > Error detailled: $($Error[0].Exception.Message)"  
-                    Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType FailureAudit -EventId 24 -Category 0 -Message "ERROR: the group '$GroupName' was not flushed from its members."
+                $CurrentPath = ($myGroup.DistinguishedName).Replace("CN=$($myGroup.Name),",'')
+                $SourceTier  = Get-TierPath $CurrentPath $TierPaths
+                $TargetTier  = Get-TierPath $GroupPath $TierPaths
+                $TierChanged = ($SourceTier -ne $TargetTier)
+
+                if ([String]::IsNullOrWhiteSpace($SourceTier))
+                {
+                    # The current location belongs to no declared tier: the configuration file knows no
+                    # owner for this group. It is handled as a tier change, so that members inherited from
+                    # outside the model do not silently enter it.
+                    $debugMessage += Write-DebugLog warn "TIER CHECK: the current location matches no declared tier."
+                }
+                $debugMessage += Write-DebugLog inf "TIER CHECK: from [$SourceTier] to [$TargetTier] - tier changed: $TierChanged - flush enabled: $FlushEnabled"
+
+                if ($FlushEnabled -and $TierChanged)
+                {
+                    # Clearing membership
+                    $Error.clear()
+                    Try {
+                        $void = $myGroup | Set-ADGroup -Clear member -Server $hostname
+                        $debugMessage += Write-DebugLog inf "The group $GroupName has been cleared from its members."
+                        Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 0 -Category 0 -Message "SUCCESS: the group '$GroupName' has been flushed from its members."
+                    } Catch {
+                        $debugMessage += Write-DebugLog error "The group $GroupName has NOT been cleared from its members."
+                        $debugMessage += Write-DebugLog error "-- > Error detailled: $($Error[0].Exception.Message)"
+                        Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType FailureAudit -EventId 24 -Category 0 -Message "ERROR: the group '$GroupName' was not flushed from its members."
+                    }
+
+                } Else {
+                    if (-not $FlushEnabled)
+                    {
+                        $KeepReason = "the flush on tier change is disabled"
+                    } Else {
+                        $KeepReason = "the group stays in the tier [$TargetTier]"
+                    }
+                    $debugMessage += Write-DebugLog inf "NO FLUSH: the group $GroupName keeps its members ($KeepReason)."
+                    Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 26 -Category 0 -Message "NO FLUSH: the group '$GroupName' keeps its members ($KeepReason)."
                 }
 
                 # Moving group to the new OU
                 $Error.clear()
                 Try {
-                    $void = Move-ADObject -Identity $myGroup.ObjectGUID -TargetPath $GroupPath
+                    $void = Move-ADObject -Identity $myGroup.ObjectGUID -TargetPath $GroupPath -Server $hostname
                     $debugMessage += Write-DebugLog inf "The group $GroupName has been relocated to $GroupPath."
                     Write-EventLog -LogName $EventLogName -Source $EventLogSource -EntryType SuccessAudit -EventId 0 -Category 0 -Message "SUCCESS: the group '$GroupName' has been relocated to $GroupPath."
                 } Catch {

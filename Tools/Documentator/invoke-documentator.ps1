@@ -6,14 +6,14 @@
     Automatically generate reference documentation in markdown.
 
     .PARAMETER Release
-    To allow the release (defaulted to 2.9.9).
+    To allow the release (defaulted to 2.10).
 
     .NOTES
     Version 1.0 by Loic VEIRMAN
 #>
 Param(
     [String]
-    $Release="2.9.9"
+    $Release="2.10"
 )
 Try {
     # Load module

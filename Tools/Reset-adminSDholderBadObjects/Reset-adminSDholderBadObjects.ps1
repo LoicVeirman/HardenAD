@@ -31,6 +31,9 @@ Param(
     $NewOwner
 )
 
+# HMAD, and what PowerShell Core does not have.
+if (-not (Get-Module -Name hmadCompat)) { Import-Module "$PSScriptRoot/../../Modules/hmadCompat.psm1" }
+
 # If no TargetDomain...
 if (-not($TargetDomain)) { $TargetDomain = (Get-ADDomain).DNSroot }
 
@@ -159,13 +162,8 @@ $NoGood | foreach {
     write-host "`tchanging owner to $OwName " -NoNewline -ForegroundColor $color
 
     Try   {
-            # Define Target
-            $AdsiTarget = [adsi]"LDAP://$($_.DistinguishedName)"
- 
             # Set new Owner
-            $NewOwner = New-Object System.Security.Principal.NTAccount($OwName)
-            $AdsiTarget.PSBase.ObjectSecurity.SetOwner($NewOwner)
-            $AdsiTarget.PSBase.CommitChanges()
+            Set-OADUCObjectOwner -Identity $_.DistinguishedName -Owner $OwName -Server $TargetDomain -ErrorAction Stop
 
             Write-Host "`tSuccess" -ForegroundColor $succol
           }
@@ -195,11 +193,9 @@ $NoGood | foreach {
         Try   {
                 switch ($_.ObjectClass)
                 {
-                    'user'  { $ADObj.nTSecurityDescriptor.SetSecurityDescriptorSddlForm( $UsrDfltSecurityDescriptor ) }
-                    'group' { $ADObj.nTSecurityDescriptor.SetSecurityDescriptorSddlForm( $GrpDfltSecurityDescriptor ) }
+                    'user'  { Reset-HADObjectSddl -Identity $ADObj.DistinguishedName -Sddl $UsrDfltSecurityDescriptor -Server $TargetDomain }
+                    'group' { Reset-HADObjectSddl -Identity $ADObj.DistinguishedName -Sddl $GrpDfltSecurityDescriptor -Server $TargetDomain }
                 }
-                
-                Set-ADObject -Identity $ADObj.DistinguishedName -Replace @{ nTSecurityDescriptor = $ADObj.nTSecurityDescriptor } -Confirm:$false -Server $TargetDomain
                 Write-Host "`tSuccess" -ForegroundColor $succol
               } 
         Catch {

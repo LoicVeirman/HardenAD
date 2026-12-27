@@ -37,7 +37,7 @@ Function Set-TreeOU
         $dbgMess = @()
         
         ## Testing if OU is already present
-        if ([adsi]::exists(("LDAP://OU=" + $OUOBject.Name + "," + $OUPath)))
+        if (Test-HADObject ("OU=" + $OUOBject.Name + "," + $OUPath))
         {
             $hrOUs = (("OU=" + $OUOBject.Name + "," + $OUPath) -split "," -replace "OU=","") -replace "DC=",""
             for ($i = $hrOUs.count -1 ; $i -ge 0 ; $i--)
@@ -58,7 +58,11 @@ Function Set-TreeOU
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> +++ $hrOUname (success)"
                   } 
             Catch {
-                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> !!! $hrOUname (failure)"
+                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                    $ErrText = $_.InvocationInfo.Line
+                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! $hrOUname (failure)"
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                   }
         }
         
@@ -91,7 +95,11 @@ Function Set-TreeOU
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> xml skeleton file........: loaded successfully"
         $xmlLoaded = $true
     } Catch {
+        $ErrLine = $_.InvocationInfo.ScriptLineNumber
+        $ErrText = $_.InvocationInfo.Line
+        if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! FAILED loading xml skeleton file "
+        $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
         $xmlLoaded = $false
     }
 
@@ -112,12 +120,16 @@ Function Set-TreeOU
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> is windows 2008/R2.......: True"
         
             Try   { 
-                    Import-Module ActiveDirectory
+                    Import-Module HMAD
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
                   } 
             Catch {
                     $noError = $false
-                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module." 
+                    $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                    $ErrText = $_.InvocationInfo.Line
+                    if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR! OS is 2008/R2, but the script could not add AD module."
+                    $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> variable noError.........: $noError"
                   }
         
@@ -141,7 +153,7 @@ Function Set-TreeOU
             ## if we got data, begining creation loop
             if ($xmlData)
             {
-                if ([adsi]::exists(("LDAP://OU=" + $xmlData.Name + "," + $DomainRootDN)))
+                if (Test-HADObject ("OU=" + $xmlData.Name + "," + $DomainRootDN))
                 {
                     ## OU Present
                     $hrOUs = (("OU=" + $xmlData.Name + "," + $DomainRootDN) -split "," -replace "OU=","") -replace "DC=",""
@@ -164,7 +176,11 @@ Function Set-TreeOU
                           }
                     Catch {
                             # Failed at creating!
-                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> !!! $hrOUname could not be created!"
+                            $ErrLine = $_.InvocationInfo.ScriptLineNumber
+                            $ErrText = $_.InvocationInfo.Line
+                            if ($null -ne $ErrText) { $ErrText = $ErrText.Trim() }
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! $hrOUname could not be created!"
+                            $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! ERROR at line $ErrLine [$ErrText] - $($_.Exception.GetType().FullName): $($_.Exception.Message)"
                           }
                 }
                 
@@ -174,20 +190,39 @@ Function Set-TreeOU
                    $dbgMess += CreateOU $OU ("OU=" + $xmlData.Name + "," + $DomainRootDN)
                 }
 
-                $result = 0
+                ## The tree is walked recursively by CreateOU, which returns its traces rather than counters:
+                ## the outcome is therefore counted on the markers it produced.
+                $OuCreated = @($dbgMess | Where-Object { $_ -match '\+\+\+' }).Count
+                $OuPresent = @($dbgMess | Where-Object { $_ -match '---> ===' }).Count
+                $OuFailed  = @($dbgMess | Where-Object { $_ -match '\(failure\)|could not be created' }).Count
+                $OuTotal   = $OuCreated + $OuPresent + $OuFailed
+
+                $ResMess = "$OuCreated OU created, $OuPresent already present"
+                if ($OuFailed -gt 0) { $ResMess += ", $OuFailed failed" }
+
+                ## A failed OU used to leave the verdict at 0: the task reported a success while part of the
+                ## tree was missing. Same rule as the delegation model - a single failure is a warning, and
+                ## only a run where nothing could be created is a failure.
+                if ($OuFailed -eq 0)              { $result = 0 }
+                elseif ($OuFailed -ge $OuTotal)   { $result = 2 }
+                else                              { $result = 1 }
+
+                $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Decision Metrics: $OuCreated created / $OuPresent present / $OuFailed failed"
 
             } else {
-     
+
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Warning: xmlData is empty!"
                 $result = 1
+                $ResMess = "No Data to deal with"
             }
 
         } else {
 
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---! Error: could not proceed!"
             $result = 2
-        }   
-    } 
+            $ResMess = "prerequisite failure: the configuration file could not be loaded"
+        }
+    }
     ## Exit
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> function return RESULT: $Result"
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| INIT  ROTATIVE  LOG "
@@ -196,15 +231,15 @@ Function Set-TreeOU
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
         if (((Get-WMIObject win32_operatingsystem).name -notlike "*2008*"))
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8 
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
     }
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| STOP  ROTATIVE  LOG "
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
@@ -273,7 +308,7 @@ Function New-M365OrganizationalUnits
         #.if objects found, create the m365 org. unit
         if ($ObjectU -or $ObjectC -or $ObjectG)
         {
-            if ([adsi]::Exists(("LDAP://OU=" + $OUName + "," + $OUPath)))
+            if (Test-HADObject ("OU=" + $OUName + "," + $OUPath))
             {
                 $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> [ANALYZING]: $OUPath - objects found and OU exists (skipped)"
             }
@@ -352,7 +387,7 @@ Function New-M365OrganizationalUnits
         
         Try   
         { 
-            Import-Module ActiveDirectory
+            Import-Module HMAD
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> OS is 2008/R2, added AD module."    
         } 
         Catch 
@@ -392,7 +427,7 @@ Function New-M365OrganizationalUnits
                 }
                 
                 #.Check if the base OU exists
-                if ([adsi]::exists(("LDAP://" + $SearchBase)))
+                if (Test-HADObject $SearchBase)
                 {
                     #.Log
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> [CHECK]..................: $SearchBase exists"
@@ -425,9 +460,9 @@ Function New-M365OrganizationalUnits
                 {
                     $Target = $ztarget -replace 'RootDN',((Get-ADDomain).distinguishedName)
                     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> [ANALYZING]..................: $target"
-                    if ([adsi]::Exists(("LDAP://" + $target)))
+                    if (Test-HADObject $target)
                     {
-                        if ([adsi]::Exists(("LDAP://OU=" + $OUName + "," + $target)))
+                        if (Test-HADObject ("OU=" + $OUName + "," + $target))
                         {
                             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> [ANALYZING]..................: $target (already exists)"
                         }
@@ -469,15 +504,15 @@ Function New-M365OrganizationalUnits
         $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---> Rotate log file......: 1000 last entries kept" 
         if (((Get-WMIObject win32_operatingsystem).name -notlike "*2008*"))
         {
-            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 
-            $Backup | Out-File .\Logs\Debug\$DbgFile -Force
+            $Backup = Get-Content .\Logs\Debug\$DbgFile -Tail 1000 -Encoding utf8 
+            $Backup | Out-File .\Logs\Debug\$DbgFile -Force -Encoding utf8
         }
     }
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "===| STOP  ROTATIVE  LOG "
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T **** FUNCTION ENDS")
     $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ****")
-    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append
+    $DbgMess | Out-File .\Logs\Debug\$DbgFile -Append -Encoding utf8
 
     return (New-Object -TypeName psobject -Property @{ResultCode = $result ; ResultMesg = $ResMess ; TaskExeLog = $ResMess })
 }
