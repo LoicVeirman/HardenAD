@@ -50,6 +50,8 @@ Function Set-TSLocalAdminGroups
     {
         try {
             $void = & $zeScript -UpdateConfig -xmlSourcePath .\Configs\TasksSequence_HardenAD.xml
+            # The script reports its errors with its exit code only.
+            if ($LASTEXITCODE) { throw "Set-LocalAdminGroups.ps1 ended with code $LASTEXITCODE" }
             $dbgMess += (Get-Date -UFormat "%Y-%m-%d %T ") + "---- --- The script has be run. The file is now generated."
             $Result = 0
             $ResMess = "configuration-custom.xml generated from the TasksSequence tokens"

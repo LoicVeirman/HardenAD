@@ -14,8 +14,10 @@
       from replication are handled where they were made.
     > The Windows tasks reserved for the PDC emulator (WMI filter of the policy, or targeting of the task) are the clear-*,
       fix-* and flush-* ones. Samba ignores these filters: this script checks the role itself.
-    > Samba does not look at the right "Apply Group Policy": this script does. A task only runs on the domain controllers
-      which are members of the group ..._APPLY of its policy, and not of the group ..._DENY.
+    > Once its line is in the crontab, a task runs: the only conditions are the role of the computer (domain controller) and,
+      for the tasks above, the PDC emulator role. Samba does not look at the right "Apply Group Policy": the groups ..._APPLY
+      and ..._DENY of these policies have no effect here. To stop the tasks of a policy, disable its link, then run
+      samba-gpupdate --force: the crontab only changes when Samba reads the policies again.
 
     Files:
         /etc/default/hardenad ................ optional: HARDENAD_ACCOUNT=<account which runs the scripts>. Default: the
@@ -31,7 +33,6 @@ import filecmp
 import glob
 import json
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -51,7 +52,6 @@ TRANSCRIPTS = LOGS + '/Powershell-Logs'
 
 LOCAL_ADMINS = 'HAD-TS-Local-admins-groups/Set-LocalAdminGroups'
 SILO = 'HAD-TS-Silo-Tier0/ManageSilo'
-APPLY_GROUP_POLICY = 'edacfd8f-ffb3-11d1-b41d-00a0c968f939'
 
 # task: folder in NETLOGON\HardenAD, scripts, then for the tasks which replace an event: the changes to look for, and the
 # parameters which come before the name of each object. Without this last part, the task is reserved for the PDC emulator.
@@ -77,62 +77,12 @@ def open_directory():
     return SamDB(session_info=system_session(), lp=lp)
 
 
-def is_applied(samdb, task):
-    """Security filtering of the policy which brings the task (Harden AD groups ..._APPLY and ..._DENY).
-
-    Samba writes the crontab of every policy that the computer can read, whatever these groups say. As on Windows, a task
-    must only run when the computer has the right "Apply Group Policy" on its policy. Only the policies linked to the
-    computer count: a copy of a policy, kept aside, must not give a right that the policy itself refuses.
-    """
-    import ldb
-    from samba.auth import AUTH_SESSION_INFO_AUTHENTICATED, AUTH_SESSION_INFO_DEFAULT_GROUPS, user_session
-    from samba.dcerpc import security
-    from samba.ndr import ndr_unpack
+def is_domain_controller():
+    """The policies must stay linked to the OU Domain Controllers: the tasks need the directory of the computer."""
     from samba.param import LoadParm
     lp = LoadParm()
     lp.load_default()
-    computer = samdb.search(base=samdb.get_serverName(), scope=0, attrs=['serverReference'])[0]['serverReference'][0]
-    session = user_session(samdb, lp_ctx=lp, dn=str(computer),
-                           session_info_flags=AUTH_SESSION_INFO_DEFAULT_GROUPS | AUTH_SESSION_INFO_AUTHENTICATED)
-    sids = {str(sid) for sid in session.security_token.sids}
-
-    # Site, OUs and domain of the computer. Each link is [LDAP://<policy>;<options>], where option 1 disables the link.
-    places = [ldb.Dn(samdb, samdb.get_serverName()).parent().parent(), ldb.Dn(samdb, str(computer)).parent()]
-    while places[-1] != samdb.get_default_basedn():
-        places.append(places[-1].parent())
-    links = ''.join(str(samdb.search(base=place, scope=0, attrs=['gPLink'])[0].get('gPLink', '', idx=0)) for place in places)
-    linked = {policy.upper() for policy, options in re.findall(r'\[LDAP://([^;\]]+);(\d+)\]', links, re.IGNORECASE) if not int(options) & 1}
-
-    # The policy is found by its content: its name can be changed.
-    lines = [f'/{os.path.basename(__file__)}" {task}{end}'.encode('utf-16-le') for end in ('\0', ' ')]
-    known = False
-    folder = os.path.join(os.path.dirname(os.path.dirname(NETLOGON)), 'Policies')
-    for policy in samdb.search(base=f'CN=Policies,CN=System,{samdb.domain_dn()}', scope=1,
-                               expression='(objectClass=groupPolicyContainer)', attrs=['cn', 'nTSecurityDescriptor']):
-        if str(policy.dn).upper() not in linked:
-            continue
-        found = False
-        for path in glob.glob(f'{folder}/{policy["cn"][0]}/[Mm][Aa][Cc][Hh][Ii][Nn][Ee]/[Rr]egistry.pol'):
-            with open(path, 'rb') as file:
-                content = file.read()
-            found = found or any(line in content for line in lines)
-        if not found:
-            continue
-        known = True
-        descriptor = ndr_unpack(security.descriptor, policy['nTSecurityDescriptor'][0])
-        for ace in descriptor.dacl.aces:
-            if ace.flags & security.SEC_ACE_FLAG_INHERIT_ONLY or not ace.access_mask & security.SEC_ADS_CONTROL_ACCESS or str(ace.trustee) not in sids:
-                continue
-            if ace.type in (security.SEC_ACE_TYPE_ACCESS_ALLOWED_OBJECT, security.SEC_ACE_TYPE_ACCESS_DENIED_OBJECT):
-                if ace.object.flags & security.SEC_ACE_OBJECT_TYPE_PRESENT and str(ace.object.type) != APPLY_GROUP_POLICY:
-                    continue
-            # The first entry which matches decides.
-            if ace.type in (security.SEC_ACE_TYPE_ACCESS_ALLOWED, security.SEC_ACE_TYPE_ACCESS_ALLOWED_OBJECT):
-                return True
-            break
-    if not known:
-        syslog.syslog(syslog.LOG_WARNING, f'{task}: ignored, no group policy linked to this computer contains the line of this task')
-    return False
+    return lp.get('server role') == 'active directory domain controller'
 
 
 def changes_since(samdb, last, change):
@@ -153,7 +103,7 @@ def changes_since(samdb, last, change):
     # creation and when the object moves. cn does not count: each domain controller writes its own when it receives an object.
     this_dc = misc.GUID(samdb.get_invocation_id())
     attribute = {'created': drsuapi.DRSUAPI_ATTID_objectClass, 'moved': drsuapi.DRSUAPI_ATTID_name}.get(change)
-    objects = '(objectClass=user)' if change == 'moved' else '(objectClass=computer)(!(primaryGroupID=516))'
+    objects = '(objectClass=user)' if change == 'moved' else '(objectCategory=computer)(!(primaryGroupID=516))(!(primaryGroupID=521))'
     names = []
     for entry in samdb.search(base=samdb.domain_dn(), expression=f'(&{objects}(uSNChanged>={last + 1}))',
                               attrs=['sAMAccountName', 'replPropertyMetaData']):
@@ -231,7 +181,16 @@ def run_powershell(samdb, folder, scripts, parameters=None, names=()):
     code, output = 0, ''
     with tempfile.TemporaryDirectory(dir=STATE) as private:
         ticket = f'FILE:{private}/ticket'
-        done = subprocess.run(['samba-tool', 'user', 'get-kerberos-ticket', account, '--output-krb5-ccache=' + ticket],
+        # Kerberos goes to this domain controller. The DNS may choose a Windows one, which can refuse the RC4 ticket of samba-tool.
+        with open(private + '/krb5.conf', 'w', encoding='utf-8') as file:
+            file.write(f'[realms]\n{samdb.domain_dns_name().upper()} = {{\n  kdc = {samdb.host_dns_name()}\n}}\n')
+        environment = {**os.environ, 'KRB5_CONFIG': f'{private}/krb5.conf:{os.environ.get("KRB5_CONFIG", "/etc/krb5.conf")}'}
+        # Checked here: without it, each script fails in its own way, and the objects would not be handled again.
+        done = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-Command', 'if (-not (Get-Module -ListAvailable -Name HMAD)) { exit 3 }'],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if done.returncode == 3:
+            raise RuntimeError('the HMAD module is missing: install it for all users, in /usr/local/share/powershell/Modules')
+        done = subprocess.run(['samba-tool', 'user', 'get-kerberos-ticket', account, '--output-krb5-ccache=' + ticket], env=environment,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if done.returncode:
             raise RuntimeError(f'no Kerberos ticket for the account {account}: {done.stdout.strip()}')
@@ -241,7 +200,7 @@ def run_powershell(samdb, folder, scripts, parameters=None, names=()):
             json.dump({'PowerShellPolicies': {'Transcription': {'EnableTranscripting': True, 'OutputDirectory': TRANSCRIPTS}}}, file)
         with open(listing, 'w', encoding='utf-8') as file:
             file.write('\n'.join(names))
-        # Purged here too: the task powershell-logs belongs to another policy, which may not be applied.
+        # Purged here too: the task powershell-logs belongs to another policy, which may not be linked.
         delete_powershell_logs()
         os.makedirs(TRANSCRIPTS, exist_ok=True)
 
@@ -253,7 +212,7 @@ def run_powershell(samdb, folder, scripts, parameters=None, names=()):
             else:
                 command += ['-File', script]
             # HARDENAD_SERVER: the scripts work on this domain controller (Use-HADLocalDC), where the change was made.
-            done = subprocess.run(command, cwd=work, env={**os.environ, 'KRB5CCNAME': ticket, 'HARDENAD_NAMES': listing,
+            done = subprocess.run(command, cwd=work, env={**environment, 'KRB5CCNAME': ticket, 'HARDENAD_NAMES': listing,
                                                           'HARDENAD_SERVER': samdb.host_dns_name()},
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   encoding='utf-8', errors='replace', timeout=8 * 3600)
@@ -262,23 +221,37 @@ def run_powershell(samdb, folder, scripts, parameters=None, names=()):
     return code, output
 
 
-def run_task(task, samdb, active):
+def ignored(task, reason):
+    """Said to who runs the task by hand only: cron would send it by e-mail each time."""
+    if sys.stdout.isatty():
+        print(f'{task}: ignored, {reason}.')
+
+
+def failed(task, error):
+    syslog.syslog(syslog.LOG_ERR, f'{task}: {type(error).__name__}: {error}')
+    print(f'{task}: {type(error).__name__}: {error}', file=sys.stderr)
+    return 1
+
+
+def run_task(task, samdb):
     """The tasks which run a PowerShell script of Harden AD."""
     folder, scripts, watch = TASKS[task]
     if not watch and not samdb.am_pdc():
+        ignored(task, 'this domain controller is not the PDC emulator')
         return 0
 
     parameters, names, state, now = None, (), None, None
     if watch:
-        # Without the right to apply the policy, only the last change is kept up to date: the task will go on from there.
         change, parameters = watch
         state, last = os.path.join(STATE, task + '.usn'), None
-        if active and os.path.exists(state):
+        # Each run writes this file. An old one means that the task was stopped: what changed meanwhile is not handled, as on
+        # Windows. This also ends the attempts of reset-computer-sddl on a computer which always fails.
+        if os.path.exists(state) and time.time() - os.path.getmtime(state) < 86400:
             with open(state, encoding='ascii') as file:
                 content = file.read().strip()
                 last = int(content) if content.isdigit() else None
         now, names = changes_since(samdb, last, change)
-    if active and (names or not watch):
+    if names or not watch:
         if task == 'set-local-admins':
             wait_for_turn(samdb)
         code, output = run_powershell(samdb, folder, scripts, parameters, names)
@@ -348,10 +321,16 @@ def main():
         sys.exit('This script must be run by root, on a Samba domain controller.')
 
     task = sys.argv[1]
+    syslog.openlog('hardenad-cron', facility=syslog.LOG_CRON)
+    try:
+        if not is_domain_controller():
+            ignored(task, 'this computer is not a Samba domain controller')
+            return 0
+    except Exception as error:
+        return failed(task, error)
     os.umask(0o077)
     os.environ['PATH'] = os.environ.get('PATH', '/usr/bin:/bin') + ':/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/usr/local/samba/bin'
     os.environ.setdefault('HOME', '/root')
-    syslog.openlog('hardenad-cron', facility=syslog.LOG_CRON)
     for folder in (STATE, LOGS):
         os.makedirs(folder, mode=0o700, exist_ok=True)
 
@@ -362,17 +341,9 @@ def main():
         except BlockingIOError:
             return 0
         try:
-            samdb = open_directory()
-            active = is_applied(samdb, task)
-            if not active and sys.stdout.isatty():
-                print(f'{task}: ignored, the group policy of this task is not linked to this computer, or not applied to it (group ..._APPLY).')
-            if task in TASKS:
-                return run_task(task, samdb, active)
-            return others[task]() if active else 0
+            return run_task(task, open_directory()) if task in TASKS else others[task]()
         except Exception as error:
-            syslog.syslog(syslog.LOG_ERR, f'{task}: {type(error).__name__}: {error}')
-            print(f'{task}: {type(error).__name__}: {error}', file=sys.stderr)
-            return 1
+            return failed(task, error)
 
 
 if __name__ == '__main__':

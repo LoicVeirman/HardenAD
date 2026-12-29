@@ -50,3 +50,4 @@ $Log += (Get-Date -UFormat "%Y-%m-%d %T ") + "--> exporting log file to MCS-Grou
 $Log += (Get-Date -UFormat "%Y-%m-%d %T ") + "*** SCRIPT FINISH"
 $Log += (Get-Date -UFormat "%Y-%m-%d %T ") + "***"
 $log | out-file .\HAD-GroupsFlushing.log -append
+exit $errCde

@@ -15,6 +15,15 @@
 ##################################################################
 
 #region Loading
+## Linux: the LDAP library asks Kerberos for the name it finds from the address of the domain controller (PTR record). Samba does
+## not create the reverse zone: without this, HMAD only reads the domain controllers of /etc/hosts. $env: is not seen by the library.
+if ($IsLinux) {
+    if (-not ('HardenAD.Libc' -as [type])) {
+        Add-Type -Namespace HardenAD -Name Libc -MemberDefinition '[DllImport("libc")] public static extern int setenv(string name, string value, int overwrite);'
+    }
+    $null = [HardenAD.Libc]::setenv('LDAPSASL_NOCANON', 'on', 0)
+}
+
 ## HMAD is loaded for the whole session: every module and script of Harden AD calls it. It must be there before any AD
 ## command is called: on Windows, PowerShell would otherwise load the ActiveDirectory module of RSAT by itself.
 if (-not (Get-Module -Name HMAD)) {

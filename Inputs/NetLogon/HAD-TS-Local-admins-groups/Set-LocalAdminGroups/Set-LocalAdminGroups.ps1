@@ -249,7 +249,8 @@ $debugMessage  = @()
 $debugMessage += Write-DebugLog inf "--------------------`n### SCRIPT START ###`n--------------------"
 
 # Secondly, ensure we are running as administrator
-if ([Environment]::IsPrivilegedProcess)
+# (on Linux, -UpdateConfig only writes a file: Harden AD can be run without being root)
+if ([Environment]::IsPrivilegedProcess -or ($UpdateConfig -and -not $IsWindows))
 {
     $debugMessage += Write-DebugLog inf "RUN AS ADMINISTRATOR: True"
 } Else {
